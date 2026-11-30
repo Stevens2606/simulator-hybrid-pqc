@@ -4,7 +4,7 @@ Semua parameter dibuat tetap (tidak acak) supaya pengujian bisa diulang dengan h
 Nilai parameter di bawah ini harus sama dengan yang ditulis di Bab III.
 
 Masukan setiap fungsi: citra bertanda tangan yang dibuka dengan citra.buka_citra() dari file JPEG,
-beserta teks paketnya.
+beserta paket binernya.
 
 Cara hasil manipulasi diserahkan ke verifikasi:
 - Manipulasi PIKSEL (satu piksel, bercak, kecerahan/kontras, cropping):
@@ -13,13 +13,11 @@ Cara hasil manipulasi diserahkan ke verifikasi:
   piksel lain, sehingga yang diuji bukan lagi manipulasi yang dimaksud.
 - Kompresi ulang JPEG: citra benar-benar dikompres ulang (kualitas JPEG_KUALITAS), lalu paket
   asli disisipkan kembali. Yang diuji: perubahan piksel akibat kompresi.
-- Manipulasi TANDA TANGAN: data gambar tidak disentuh; yang diubah hanya segmen paket di
-  file JPEG (dihapus, diubah, ditukar, atau diganti). Hasilnya berupa byte file JPEG.
+- Manipulasi TANDA TANGAN: data gambar tidak disentuh; yang diubah hanya segmen paket biner
+  di berkas JPEG (dihapus, diubah, ditukar, atau diganti). Hasilnya berupa byte berkas JPEG.
 """
 
-import base64
 import io
-import json
 
 import numpy as np
 from PIL import Image
@@ -107,14 +105,13 @@ def _ubah_byte(b, posisi=0):
 
 
 def _paket_baru(paket, ubah_ecdsa=False, ubah_pqc=False):
-    data = json.loads(paket)
+    """Mengurai paket biner, merusak satu byte di tengah tanda tangan yang dipilih, lalu menyusunnya lagi."""
+    kombinasi, sig_e, sig_p = citra.urai_paket(paket)
     if ubah_ecdsa:
-        sig = base64.b64decode(data["sig_ecdsa"])
-        data["sig_ecdsa"] = base64.b64encode(_ubah_byte(sig, len(sig) // 2)).decode()
+        sig_e = _ubah_byte(sig_e, len(sig_e) // 2)
     if ubah_pqc:
-        sig = base64.b64decode(data["sig_pqc"])
-        data["sig_pqc"] = base64.b64encode(_ubah_byte(sig, len(sig) // 2)).decode()
-    return json.dumps(data, separators=(",", ":"))
+        sig_p = _ubah_byte(sig_p, len(sig_p) // 2)
+    return citra.buat_paket(kombinasi, sig_e, sig_p)
 
 
 def hapus_paket(img, paket, **_):
@@ -138,7 +135,7 @@ def rusak_pqc_saja(img, paket, **_):
 
 
 def tandatangani_ulang_kunci_penyerang(img, paket, **_):
-    kombinasi = json.loads(paket)["kombinasi"]
+    kombinasi, _, _ = citra.urai_paket(paket)
     kunci_penyerang = hybrid.bangkitkan_kunci(kombinasi)
     nilai_hash = citra.hitung_hash(img)
     sig_e, sig_p = hybrid.tandatangani(nilai_hash, kunci_penyerang)
