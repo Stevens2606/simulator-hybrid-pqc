@@ -1,20 +1,21 @@
 """Manipulasi untuk skenario pengujian (manipulasi citra dan manipulasi tanda tangan).
 
 Semua parameter dibuat tetap (tidak acak) supaya pengujian bisa diulang dengan hasil yang sama.
-Nilai parameter di bawah ini harus sama dengan yang ditulis di Bab III.
+Nilai parameter di bawah ini harus sama dengan yang ditulis di Bab III (Tabel 3.16 dan 3.17).
 
-Masukan setiap fungsi: citra bertanda tangan yang dibuka dengan citra.buka_citra() dari file JPEG,
-beserta paket binernya.
+Masukan setiap fungsi: citra bertanda tangan yang dibuka dengan citra.buka_citra() dari berkas JPEG,
+beserta paket binernya. Keluaran setiap fungsi: BYTE BERKAS JPEG yang siap diverifikasi.
 
-Cara hasil manipulasi diserahkan ke verifikasi:
-- Manipulasi PIKSEL (satu piksel, bercak, kecerahan/kontras, cropping):
-  hasilnya berupa citra di memori dengan paket asli dilampirkan (citra.lampirkan_paket).
-  Citra ini sengaja TIDAK disimpan ulang sebagai JPEG, karena kompresi JPEG akan ikut mengubah
-  piksel lain, sehingga yang diuji bukan lagi manipulasi yang dimaksud.
-- Kompresi ulang JPEG: citra benar-benar dikompres ulang (kualitas JPEG_KUALITAS), lalu paket
-  asli disisipkan kembali. Yang diuji: perubahan piksel akibat kompresi.
-- Manipulasi TANDA TANGAN: data gambar tidak disentuh; yang diubah hanya segmen paket biner
-  di berkas JPEG (dihapus, diubah, ditukar, atau diganti). Hasilnya berupa byte berkas JPEG.
+- Manipulasi PIKSEL (satu piksel, bercak, kecerahan/kontras, cropping), subbab 3.9.2:
+  piksel diubah, citra disimpan kembali sebagai berkas JPEG memakai tabel kuantisasi citra asli,
+  lalu disisipi kembali paket tanda tangan yang sama. Yang diuji: perubahan isi citra.
+- Kompresi ulang JPEG: citra disimpan ulang sebagai JPEG kualitas JPEG_KUALITAS tanpa mengubah
+  piksel secara sengaja, lalu paket yang sama disisipkan kembali.
+- Manipulasi TANDA TANGAN, subbab 3.9.3: data gambar tidak disentuh; yang diubah hanya segmen
+  paket di berkas JPEG (dihapus, diubah, ditukar, atau diganti).
+
+Karena hash dihitung dari seluruh byte berkas di luar segmen paket, setiap manipulasi di atas
+mengubah hash (manipulasi citra) atau membuat tanda tangan tidak cocok (manipulasi tanda tangan).
 """
 
 import io
@@ -31,7 +32,8 @@ ROI_UKURAN = (0.10, 0.10)       # ukuran ROI relatif terhadap lebar, tinggi
 ROI_DELTA = 60                  # penambahan intensitas untuk "bercak"
 KECERAHAN_DELTA = 20            # penambahan intensitas seluruh citra
 POTONG_PIKSEL = 10              # baris/kolom tepi yang dibuang di setiap sisi
-JPEG_KUALITAS = 90              # kualitas kompresi ulang JPEG
+JPEG_KUALITAS = 90              # kualitas kompresi ulang JPEG (manipulasi 5)
+KUALITAS_CADANGAN = 95          # dipakai bila tabel kuantisasi citra asli tidak tersedia
 
 
 def _ke_array(img):
@@ -42,6 +44,21 @@ def _ke_citra(arr, mode):
     return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), mode=mode)
 
 
+def _simpan_jpeg(img_baru, img_asli, paket):
+    """Menyimpan citra hasil manipulasi piksel sebagai berkas JPEG, lalu menyisipkan paket yang sama.
+
+    Tabel kuantisasi citra asli dipakai agar pengaturan kompresinya sama dengan berkas asli,
+    sehingga yang berbeda terutama adalah bagian citra yang dimanipulasi.
+    """
+    buf = io.BytesIO()
+    tabel = getattr(img_asli, "quantization", None)
+    if tabel:
+        img_baru.save(buf, format="JPEG", qtables=tabel)
+    else:
+        img_baru.save(buf, format="JPEG", quality=KUALITAS_CADANGAN)
+    return citra.sisipkan_paket(buf.getvalue(), paket)
+
+
 # ---------- Manipulasi citra ----------
 
 def ubah_satu_piksel(img, paket):
@@ -49,7 +66,7 @@ def ubah_satu_piksel(img, paket):
     y, x = arr.shape[0] // 2, arr.shape[1] // 2
     delta = SATU_PIKSEL_DELTA if np.max(arr[y, x]) <= 255 - SATU_PIKSEL_DELTA else -SATU_PIKSEL_DELTA
     arr[y, x] = arr[y, x] + delta
-    return citra.lampirkan_paket(_ke_citra(arr, img.mode), paket)
+    return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
 
 
 def tambah_bercak(img, paket):
@@ -58,7 +75,7 @@ def tambah_bercak(img, paket):
     y0, x0 = int(t * ROI_POSISI[1]), int(l * ROI_POSISI[0])
     y1, x1 = y0 + max(1, int(t * ROI_UKURAN[1])), x0 + max(1, int(l * ROI_UKURAN[0]))
     arr[y0:y1, x0:x1] = arr[y0:y1, x0:x1] + ROI_DELTA
-    return citra.lampirkan_paket(_ke_citra(arr, img.mode), paket)
+    return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
 
 
 def ubah_kecerahan_kontras(img, paket):
@@ -67,21 +84,17 @@ def ubah_kecerahan_kontras(img, paket):
     lo, hi = arr.min(), arr.max()
     if hi > lo:
         arr = (arr - lo) * 255 // (hi - lo)   # contrast stretching
-    return citra.lampirkan_paket(_ke_citra(arr, img.mode), paket)
+    return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
 
 
 def potong_tepi(img, paket):
     p = POTONG_PIKSEL
     lebar, tinggi = img.size
-    return citra.lampirkan_paket(img.crop((p, p, lebar - p, tinggi - p)), paket)
+    return _simpan_jpeg(img.crop((p, p, lebar - p, tinggi - p)), img, paket)
 
 
 def kompresi_ulang_jpeg(img, paket):
-    """Citra dikompres ulang sebagai JPEG, lalu paket asli disisipkan kembali.
-
-    Paket sengaja dipertahankan agar yang diuji adalah perubahan piksel akibat kompresi,
-    bukan hilangnya paket (hilangnya paket sudah diuji di "Penghapusan paket").
-    """
+    """Citra dikompres ulang sebagai JPEG kualitas JPEG_KUALITAS, lalu paket yang sama disisipkan kembali."""
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=JPEG_KUALITAS)
     return citra.sisipkan_paket(buf.getvalue(), paket)
@@ -105,13 +118,14 @@ def _ubah_byte(b, posisi=0):
 
 
 def _paket_baru(paket, ubah_ecdsa=False, ubah_pqc=False):
-    """Mengurai paket biner, merusak satu byte di tengah tanda tangan yang dipilih, lalu menyusunnya lagi."""
-    kombinasi, sig_e, sig_p = citra.urai_paket(paket)
+    """Paket yang sama, dengan satu byte di tengah sigma1 dan/atau sigma2 diubah."""
+    isi = citra.urai_paket(paket)
+    sig_e, sig_p = isi.sig_ecdsa, isi.sig_pqc
     if ubah_ecdsa:
         sig_e = _ubah_byte(sig_e, len(sig_e) // 2)
     if ubah_pqc:
         sig_p = _ubah_byte(sig_p, len(sig_p) // 2)
-    return citra.buat_paket(kombinasi, sig_e, sig_p)
+    return citra.buat_paket(isi.kombinasi, isi.nama_berkas, isi.nilai_hash, sig_e, sig_p)
 
 
 def hapus_paket(img, paket, **_):
@@ -135,11 +149,12 @@ def rusak_pqc_saja(img, paket, **_):
 
 
 def tandatangani_ulang_kunci_penyerang(img, paket, **_):
-    kombinasi, _, _ = citra.urai_paket(paket)
-    kunci_penyerang = hybrid.bangkitkan_kunci(kombinasi)
+    """Penyerang menghitung hash berkas dengan benar, tetapi menandatanganinya dengan kuncinya sendiri."""
+    isi = citra.urai_paket(paket)
+    kunci_penyerang = hybrid.bangkitkan_kunci(isi.kombinasi)
     nilai_hash = citra.hitung_hash(img)
     sig_e, sig_p = hybrid.tandatangani(nilai_hash, kunci_penyerang)
-    return citra.simpan_citra(img, citra.buat_paket(kombinasi, sig_e, sig_p))
+    return citra.simpan_citra(img, citra.buat_paket(isi.kombinasi, isi.nama_berkas, nilai_hash, sig_e, sig_p))
 
 
 MANIPULASI_TANDA_TANGAN = {

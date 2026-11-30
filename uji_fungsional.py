@@ -1,14 +1,15 @@
-"""Pengujian fungsional (subbab 3.8.1 - 3.8.3) pada 90 citra sampel.
+"""Pengujian fungsional (subbab 3.8.1 - 3.8.3) pada 30 citra sampel.
 
-Untuk setiap kombinasi hybrid dan setiap citra di sampel_90.csv:
+Untuk setiap kombinasi hybrid dan setiap citra di sampel_30.csv:
   1. Skenario normal            : citra ditandatangani lalu diverifikasi  -> harapan VALID
-                                  + cek hash citra JPEG bertanda tangan == hash citra asli
-  2. Manipulasi citra (5 jenis) : piksel diubah lalu diverifikasi          -> harapan TIDAK VALID
+                                  + cek: byte berkas bertanda tangan di luar segmen paket
+                                    sama persis dengan berkas asli (hash berkas sama)
+  2. Manipulasi citra (5 jenis) : piksel diubah, disimpan sebagai JPEG     -> harapan TIDAK VALID
   3. Manipulasi tanda tangan    : paket diubah lalu diverifikasi           -> harapan TIDAK VALID
      (5 jenis, 6 kasus)
 
 Cara pakai (di WSL, venv-wsl aktif, dari folder simulator_hybrid):
-    python uji_fungsional.py              # 90 citra (lengkap)
+    python uji_fungsional.py              # 30 citra (lengkap)
     python uji_fungsional.py 3            # uji coba cepat: 3 citra pertama saja
 
 Hasil:
@@ -34,7 +35,7 @@ def status_dari(hasil):
 
 
 def baca_sampel(batas=None):
-    with open("sampel_90.csv", encoding="utf-8") as f:
+    with open("sampel_30.csv", encoding="utf-8") as f:
         data = list(csv.DictReader(f))
     if batas:
         data = data[:batas]
@@ -67,7 +68,8 @@ def jalankan(batas=None):
             img_asli = citra.buka_citra(str(d["path"]))
             jpeg_ttd, _ = proses.tandatangani_citra(img_asli, kunci)
             img_ttd = citra.buka_citra(jpeg_ttd)      # dibaca ulang dari byte (seolah diunduh)
-            sama = citra.hitung_hash(img_asli) == citra.hitung_hash(img_ttd)
+            sama = (citra.cabut_paket(jpeg_ttd) == img_asli.berkas_jpeg
+                    and citra.hitung_hash(img_ttd) == citra.hitung_hash(img_asli))
             hash_sama[kombinasi][0] += sama
             hash_sama[kombinasi][1] += 1
             bertanda.append((d, jpeg_ttd, img_ttd, citra.baca_paket(img_ttd), sama))
@@ -99,6 +101,7 @@ def jalankan(batas=None):
                     "ecdsa_cocok": hasil.get("ecdsa_cocok", hasil.get("ecdsa", "")),
                     "pqc_cocok": hasil.get("pqc_cocok", hasil.get("pqc", "")),
                     "alasan": hasil.get("alasan", ""),
+                    "keterangan": hasil.get("keterangan", ""),
                 })
 
     with open("hasil_uji_fungsional.csv", "w", newline="", encoding="utf-8") as f:
@@ -109,7 +112,7 @@ def jalankan(batas=None):
     print(f"\nJumlah citra: {len(sampel)} | waktu total: {time.time() - mulai:.1f} detik")
     print("Rincian setiap kasus: hasil_uji_fungsional.csv\n")
 
-    print("=== Hash citra bertanda tangan sama dengan hash citra asli ===")
+    print("=== Berkas bertanda tangan di luar segmen paket = berkas asli (hash sama) ===")
     for k, (ok, total) in hash_sama.items():
         print(f"  {k:32} {ok}/{total}")
 

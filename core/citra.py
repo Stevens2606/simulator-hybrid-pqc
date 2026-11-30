@@ -1,89 +1,199 @@
-# Pengolahan citra: membaca piksel, menghitung hash, serta menanam dan membaca
-# paket tanda tangan di metadata berkas JPEG.
+# Pengolahan berkas citra: menghitung hash, serta menanam dan membaca paket tanda
+# tangan di metadata berkas JPEG.
 #
 # Citra tetap berformat JPEG dan keluaran simulator hanya SATU berkas. Paket tanda
-# tangan berupa STRUKTUR BINER (bukan teks/JSON) yang ditanam ke byte berkas JPEG
-# asli sebagai satu segmen aplikasi APP15. Data gambarnya tidak didekode ulang dan
-# tidak dikompres ulang, sehingga nilai piksel tetap sama persis.
+# tangan berupa STRUKTUR BINER yang ditanam ke byte berkas JPEG asli sebagai satu
+# segmen aplikasi APP15. Data gambar tidak didekode dan tidak dikompres ulang.
+#
+# Hash (sesuai subbab 3.5): SHA-256 atas SELURUH BYTE BERKAS JPEG di luar segmen paket.
+#   - saat penandatanganan: hash dihitung dari byte berkas asli (sebelum paket ditanam)
+#   - saat verifikasi     : segmen paket dicabut dulu, lalu hash dihitung dari sisanya
+# Penanaman dan pencabutan hanya menyelipkan/memotong rentang byte segmen paket, tanpa
+# menyusun ulang bagian lain, sehingga cabut_paket(sisipkan_paket(berkas)) == berkas
+# persis sama. Karena itu hash saat verifikasi sama dengan hash saat penandatanganan,
+# dan perubahan satu byte pun di luar segmen paket (piksel maupun metadata) terdeteksi.
 #
 # Susunan berkas JPEG bertanda tangan:
 #   FFD8 (awal) | segmen APPn bawaan (JFIF/EXIF, bila ada) | segmen APP15 "HybridSignature"
 #   | tabel, info ukuran, data gambar (tidak berubah) | FFD9 (akhir)
 #
 # Isi segmen APP15 (semua bilangan big-endian):
-#   "HybridSignature\0" (16 byte, penanda)
-#   versi            1 byte
-#   panjang nama     1 byte    | nama kombinasi (UTF-8)
-#   panjang sigma1   2 byte    | tanda tangan ECDSA (DER)
-#   panjang sigma2   4 byte    | tanda tangan pasca-kuantum
+#   "HybridSignature\0"   16 byte, penanda
+#   versi                  1 byte  (= 3)
+#   panjang nama           1 byte  | nama kombinasi (UTF-8)
+#   panjang nama berkas    2 byte  | nama berkas citra asal (UTF-8)
+#   nilai hash SHA-256    32 byte  (panjang tetap)
+#   panjang sigma1         2 byte  | tanda tangan ECDSA (DER)
+#   panjang sigma2         4 byte  | tanda tangan pasca-kuantum
 #
-# Satu segmen JPEG memuat paling banyak 65.533 byte isi. Paket biner terbesar
-# (SLH-DSA-256f, tanda tangan 49.856 byte) masih muat dalam satu segmen, sehingga
-# ke-17 kombinasi memakai mekanisme yang sama.
+# Nama berkas dan nilai hash di dalam paket TIDAK dipakai untuk memeriksa tanda tangan.
+# Pemeriksaan selalu memakai hash yang dihitung ulang dari berkas yang diterima; keduanya
+# hanya dipakai untuk menjelaskan penyebab kegagalan kepada pengguna.
+#
+# Satu segmen JPEG memuat paling banyak 65.533 byte isi. Paket terbesar (SLH-DSA-256f,
+# tanda tangan 49.856 byte) sekitar 50.000 byte, sehingga ke-17 kombinasi muat dalam
+# satu segmen dan memakai mekanisme yang sama.
 
 import hashlib
 import io
 import struct
+from collections import namedtuple
 from pathlib import Path
 
 from PIL import Image
 
 KUNCI_METADATA = "HybridSignature"
-VERSI_PAKET = 2                                       # versi 1 = format JSON lama (tidak dipakai)
+VERSI_PAKET = 3                                       # 1 = JSON lama, 2 = biner 4 data (tidak dipakai)
 
 PENANDA_SEGMEN = 0xEF                                 # APP15 (marker FFEF)
 ID_SEGMEN = KUNCI_METADATA.encode("ascii") + b"\x00"  # 16 byte di awal isi segmen
 MAKS_ISI_SEGMEN = 65535 - 2                           # 65.533 byte (2 byte dipakai kolom panjang)
-MAKS_PAKET = MAKS_ISI_SEGMEN - len(ID_SEGMEN)         # ruang untuk paket biner
+MAKS_PAKET = MAKS_ISI_SEGMEN - len(ID_SEGMEN)         # 65.517 byte ruang untuk paket biner
+PANJANG_HASH = 32
+
+Paket = namedtuple("Paket", ["kombinasi", "nama_berkas", "nilai_hash", "sig_ecdsa", "sig_pqc"])
 
 
-# ---------------------------------------------------------------- membuka citra & hash
+# ---------------------------------------------------------------- membuka citra
 def buka_citra(sumber):
-    """Membuka citra dari path file, bytes, atau objek Image, lalu memuat nilai pikselnya.
+    """Membuka citra dari path berkas, bytes, atau objek Image, lalu memuat nilai pikselnya.
 
-    Byte berkas aslinya disimpan di atribut `berkas_jpeg`, supaya paket bisa dibaca dan
-    ditanam langsung ke byte berkas tanpa mengompres ulang gambar.
+    Byte berkas aslinya disimpan di atribut `berkas_jpeg`. Hash dan paket selalu diambil dari
+    byte berkas ini; objek Image hanya dipakai untuk pratinjau dan untuk membuat manipulasi.
+    Bila dibuka dari path, nama berkasnya disimpan di atribut `nama_berkas`.
     """
-    if isinstance(sumber, Image.Image):          # sudah berupa citra (mis. hasil manipulasi piksel)
+    if isinstance(sumber, Image.Image):
         return sumber
+    nama = ""
     if isinstance(sumber, (bytes, bytearray)):
         data = bytes(sumber)
     else:
         data = Path(sumber).read_bytes()
+        nama = Path(sumber).name
     img = Image.open(io.BytesIO(data))
     img.load()
     img.berkas_jpeg = data
+    img.nama_berkas = nama
     return img
 
 
-def hitung_hash(img):
-    """SHA-256 dari lebar, tinggi, dan nilai piksel citra (hasilnya 32 byte)."""
-    lebar, tinggi = img.size
-    h = hashlib.sha256()
-    h.update(lebar.to_bytes(4, "big"))
-    h.update(tinggi.to_bytes(4, "big"))
-    h.update(img.tobytes())
-    return h.digest()
+def _byte_berkas(sumber):
+    """Mengambil byte berkas JPEG dari bytes atau dari citra hasil buka_citra()."""
+    if isinstance(sumber, (bytes, bytearray)):
+        return bytes(sumber)
+    data = getattr(sumber, "berkas_jpeg", None)
+    if data is None:
+        raise ValueError("Citra tidak memiliki byte berkas JPEG; simpan dulu sebagai berkas.")
+    return data
+
+
+# ---------------------------------------------------------------- segmen JPEG
+def _pecah_segmen_awal(data):
+    """Membaca segmen APPn/COM di bagian depan berkas JPEG.
+
+    Mengembalikan (daftar_segmen, posisi_sisa). Setiap segmen berupa tuple
+    (awal, akhir, penanda, isi): awal-akhir adalah rentang byte segmen di dalam berkas.
+    posisi_sisa adalah awal segmen pertama yang bukan APPn/COM (mis. tabel kuantisasi).
+    """
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        raise ValueError("Bukan berkas JPEG")
+    segmen, i = [], 2
+    while i + 4 <= len(data):
+        if data[i] != 0xFF:
+            raise ValueError("Struktur JPEG tidak dikenali")
+        awal = i
+        while i + 1 < len(data) and data[i + 1] == 0xFF:   # byte pengisi FF yang boleh berulang
+            i += 1
+        penanda = data[i + 1]
+        if not (0xE0 <= penanda <= 0xEF or penanda == 0xFE):
+            return segmen, awal
+        panjang = struct.unpack(">H", data[i + 2:i + 4])[0]
+        akhir = i + 2 + panjang
+        if panjang < 2 or akhir > len(data):
+            raise ValueError("Panjang segmen JPEG tidak valid")
+        segmen.append((awal, akhir, penanda, data[i + 4:akhir]))
+        i = akhir
+    return segmen, i
+
+
+def _segmen_kita(penanda, isi):
+    return penanda == PENANDA_SEGMEN and isi.startswith(ID_SEGMEN)
+
+
+def cabut_paket(data_jpeg):
+    """Mengembalikan byte berkas JPEG tanpa segmen paket (rentang byte segmen dipotong saja).
+
+    Bagian lain berkas tidak disentuh, sehingga hasilnya sama persis dengan berkas sebelum
+    paket ditanam. Berkas tanpa paket dikembalikan apa adanya.
+    """
+    data = _byte_berkas(data_jpeg)
+    segmen, _ = _pecah_segmen_awal(data)
+    potong = [(a, b) for a, b, p, isi in segmen if _segmen_kita(p, isi)]
+    if not potong:
+        return data
+    hasil, pos = [], 0
+    for a, b in potong:
+        hasil.append(data[pos:a])
+        pos = b
+    hasil.append(data[pos:])
+    return b"".join(hasil)
+
+
+def _buat_segmen(isi):
+    return b"\xff" + bytes([PENANDA_SEGMEN]) + struct.pack(">H", len(isi) + 2) + isi
+
+
+def sisipkan_paket(data_jpeg, paket=None):
+    """Mengembalikan byte JPEG baru: paket lama dicabut, lalu paket baru (bila ada) ditanam.
+
+    Segmen paket diselipkan tepat setelah segmen APPn bawaan, tanpa mendekode dan tanpa
+    mengompres ulang gambar. paket=None berarti hanya mencabut paket.
+    """
+    dasar = cabut_paket(data_jpeg)
+    if paket is None:
+        return dasar
+    paket = bytes(paket)
+    if len(paket) > MAKS_PAKET:
+        raise ValueError(f"Paket {len(paket)} byte melebihi kapasitas satu segmen ({MAKS_PAKET} byte)")
+    _, posisi = _pecah_segmen_awal(dasar)
+    return dasar[:posisi] + _buat_segmen(ID_SEGMEN + paket) + dasar[posisi:]
+
+
+# ---------------------------------------------------------------- hash
+def hitung_hash(sumber):
+    """SHA-256 atas seluruh byte berkas JPEG di luar segmen paket (hasilnya 32 byte).
+
+    sumber: bytes berkas JPEG, atau citra hasil buka_citra(). Segmen paket (bila ada)
+    dicabut dulu, sehingga hasilnya sama saat penandatanganan dan saat verifikasi.
+    """
+    return hashlib.sha256(cabut_paket(_byte_berkas(sumber))).digest()
 
 
 # ---------------------------------------------------------------- paket biner
-def buat_paket(kombinasi, sig_ecdsa, sig_pqc):
-    """Menyusun nama kombinasi dan dua tanda tangan menjadi satu paket biner (bytes)."""
+def buat_paket(kombinasi, nama_berkas, nilai_hash, sig_ecdsa, sig_pqc):
+    """Menyusun enam data menjadi satu paket biner (bytes)."""
     nama = kombinasi.encode("utf-8")
-    if len(nama) > 255:
+    berkas = Path(nama_berkas or "").name.encode("utf-8")
+    if len(nama) > 0xFF:
         raise ValueError("Nama kombinasi terlalu panjang")
+    if len(berkas) > 0xFFFF:
+        raise ValueError("Nama berkas terlalu panjang")
+    if len(nilai_hash) != PANJANG_HASH:
+        raise ValueError("Nilai hash harus 32 byte")
     if len(sig_ecdsa) > 0xFFFF:
         raise ValueError("Tanda tangan ECDSA terlalu panjang")
     return (struct.pack(">BB", VERSI_PAKET, len(nama)) + nama
+            + struct.pack(">H", len(berkas)) + berkas
+            + bytes(nilai_hash)
             + struct.pack(">H", len(sig_ecdsa)) + sig_ecdsa
             + struct.pack(">I", len(sig_pqc)) + sig_pqc)
 
 
 def urai_paket(paket):
-    """Memecah paket biner menjadi (kombinasi, sig_ecdsa, sig_pqc).
+    """Memecah paket biner menjadi Paket(kombinasi, nama_berkas, nilai_hash, sig_ecdsa, sig_pqc).
 
     Melempar ValueError kalau paket rusak, terpotong, atau versinya tidak dikenal
-    (dianggap paket tidak lengkap, kondisi 1b).
+    (dianggap paket tidak lengkap, Tabel 3.13 kondisi 1).
     """
     try:
         versi, n_nama = struct.unpack_from(">BB", paket, 0)
@@ -92,6 +202,12 @@ def urai_paket(paket):
         i = 2
         kombinasi = paket[i:i + n_nama].decode("utf-8")
         i += n_nama
+        (n_berkas,) = struct.unpack_from(">H", paket, i)
+        i += 2
+        nama_berkas = paket[i:i + n_berkas].decode("utf-8")
+        i += n_berkas
+        nilai_hash = paket[i:i + PANJANG_HASH]
+        i += PANJANG_HASH
         (n_e,) = struct.unpack_from(">H", paket, i)
         i += 2
         sig_ecdsa = paket[i:i + n_e]
@@ -102,107 +218,35 @@ def urai_paket(paket):
         i += n_p
     except (struct.error, UnicodeDecodeError) as e:
         raise ValueError(f"Paket rusak: {e}") from e
-    if not kombinasi or len(sig_ecdsa) != n_e or len(sig_pqc) != n_p or i != len(paket) or n_e == 0 or n_p == 0:
+    if (not kombinasi or len(nilai_hash) != PANJANG_HASH or n_e == 0 or n_p == 0
+            or len(sig_ecdsa) != n_e or len(sig_pqc) != n_p or i != len(paket)):
         raise ValueError("Paket tidak lengkap")
-    return kombinasi, bytes(sig_ecdsa), bytes(sig_pqc)
+    return Paket(kombinasi, nama_berkas, bytes(nilai_hash), bytes(sig_ecdsa), bytes(sig_pqc))
 
 
-# ---------------------------------------------------------------- segmen JPEG
-def _pecah_segmen_awal(data):
-    """Memecah bagian awal berkas JPEG menjadi: segmen APPn/COM di depan, dan sisa berkas.
+# ---------------------------------------------------------------- membaca paket
+def baca_paket(sumber):
+    """Mengambil paket biner dari segmen APP15 "HybridSignature". None bila tidak ada.
 
-    Mengembalikan (daftar_segmen, posisi_sisa). Setiap segmen berupa tuple (penanda, isi).
-    Pembacaan berhenti di segmen pertama yang bukan APPn/COM (mis. tabel kuantisasi),
-    karena paket selalu ditanam di bagian depan ini.
+    sumber: bytes berkas JPEG, atau citra hasil buka_citra().
     """
-    if len(data) < 4 or data[:2] != b"\xff\xd8":
-        raise ValueError("Bukan berkas JPEG")
-    segmen, i = [], 2
-    while i + 4 <= len(data):
-        if data[i] != 0xFF:
-            raise ValueError("Struktur JPEG tidak dikenali")
-        while data[i + 1] == 0xFF:                 # byte pengisi FF yang boleh berulang
-            i += 1
-        penanda = data[i + 1]
-        if not (0xE0 <= penanda <= 0xEF or penanda == 0xFE):
-            break
-        panjang = struct.unpack(">H", data[i + 2:i + 4])[0]
-        if panjang < 2 or i + 2 + panjang > len(data):
-            raise ValueError("Panjang segmen JPEG tidak valid")
-        segmen.append((penanda, data[i + 4:i + 2 + panjang]))
-        i += 2 + panjang
-    return segmen, i
-
-
-def _segmen_kita(penanda, isi):
-    return penanda == PENANDA_SEGMEN and isi.startswith(ID_SEGMEN)
-
-
-def _buat_segmen(penanda, isi):
-    return b"\xff" + bytes([penanda]) + struct.pack(">H", len(isi) + 2) + isi
-
-
-def sisipkan_paket(data_jpeg, paket=None):
-    """Mengembalikan byte JPEG baru: segmen paket lama dibuang, lalu paket baru (bila ada) ditanam.
-
-    Data gambar tidak didekode dan tidak dikompres ulang, sehingga piksel tidak berubah.
-    paket=None berarti hanya membuang paket (menghasilkan JPEG tanpa tanda tangan).
-    """
-    segmen, posisi_sisa = _pecah_segmen_awal(data_jpeg)
-    bawaan = b"".join(_buat_segmen(p, isi) for p, isi in segmen if not _segmen_kita(p, isi))
-    baru = b""
-    if paket is not None:
-        paket = bytes(paket)
-        if len(paket) > MAKS_PAKET:
-            raise ValueError(f"Paket {len(paket)} byte melebihi kapasitas satu segmen ({MAKS_PAKET} byte)")
-        baru = _buat_segmen(PENANDA_SEGMEN, ID_SEGMEN + paket)
-    return b"\xff\xd8" + bawaan + baru + data_jpeg[posisi_sisa:]
-
-
-def _baca_paket_dari_byte(data):
-    """Mengambil paket biner dari segmen APP15 "HybridSignature". None bila tidak ada."""
     try:
+        data = _byte_berkas(sumber)
         segmen, _ = _pecah_segmen_awal(data)
     except ValueError:
         return None
-    for p, isi in segmen:
+    for _, _, p, isi in segmen:
         if _segmen_kita(p, isi):
             return bytes(isi[len(ID_SEGMEN):])
     return None
 
 
 # ---------------------------------------------------------------- dipakai modul lain
-def simpan_citra(img, paket=None):
-    """Menghasilkan byte berkas JPEG dari citra yang dibuka dengan buka_citra(), berisi paket (bila ada).
-
-    Hanya citra yang masih punya byte JPEG aslinya yang bisa disimpan, karena gambar
-    tidak boleh dikompres ulang (piksel akan berubah).
-    """
-    data = getattr(img, "berkas_jpeg", None)
-    if data is None:
-        raise ValueError("Citra tidak memiliki byte JPEG asli; tidak bisa disimpan tanpa kompres ulang.")
-    return sisipkan_paket(data, paket)
+def simpan_citra(sumber, paket=None):
+    """Menghasilkan byte berkas JPEG berisi paket (bila ada), dari bytes atau citra hasil buka_citra()."""
+    return sisipkan_paket(_byte_berkas(sumber), paket)
 
 
-def lampirkan_paket(img, paket):
-    """Untuk citra hasil manipulasi piksel yang hanya ada di memori (tidak dijadikan berkas).
-
-    Citra hasil manipulasi piksel sengaja TIDAK disimpan ulang sebagai JPEG, karena kompresi
-    JPEG akan mengubah piksel lain di luar manipulasi yang diuji. Paket aslinya dilampirkan
-    apa adanya, sehingga yang diuji hanya perubahan pikselnya.
-    """
-    img.paket_terlampir = paket
-    return img
-
-
-def baca_paket(img):
-    """Membaca paket tanda tangan dari citra. Hasilnya None kalau tidak ditemukan."""
-    if hasattr(img, "paket_terlampir"):
-        return img.paket_terlampir
-    data = getattr(img, "berkas_jpeg", None)
-    return _baca_paket_dari_byte(data) if data is not None else None
-
-
-def ukuran_tanpa_paket(img):
-    """Ukuran berkas JPEG (byte) setelah segmen paket dibuang, sebagai pembanding pertambahan ukuran."""
-    return len(simpan_citra(img, None))
+def ukuran_tanpa_paket(sumber):
+    """Ukuran berkas JPEG (byte) tanpa segmen paket, sebagai pembanding pertambahan ukuran."""
+    return len(cabut_paket(_byte_berkas(sumber)))

@@ -2,7 +2,7 @@
 
 Untuk setiap kombinasi, setiap citra, dan setiap pengulangan:
   1. bangkitkan pasangan kunci ECDSA + pasca-kuantum
-  2. tandatangani citra : hash -> ECDSA -> PQC -> paket JSON -> disisipkan ke JPEG
+  2. tandatangani citra : hash -> ECDSA -> PQC -> paket biner -> ditanam di segmen APP15 JPEG
   3. buka JPEG bertanda tangan, lalu verifikasi : baca paket + hash ulang -> ECDSA -> PQC -> aturan AND
 Waktu ECDSA dan waktu pasca-kuantum dicatat TERPISAH, sehingga pembahasan bisa
 membandingkan algoritma tunggal dengan skema hybrid tanpa pengujian tambahan.
@@ -14,7 +14,7 @@ Prosedur:
     sama lagi: pengukuran yang sudah ada dilewati, sisanya dilanjutkan.
 
 Cara pakai (WSL, venv-wsl aktif, dari folder proyek; tutup aplikasi lain, charger terpasang):
-    python uji_kinerja.py           # lengkap: 90 citra x 10 pengulangan   -> folder hasil/
+    python uji_kinerja.py           # lengkap: 30 citra x 10 pengulangan   -> folder hasil/
     python uji_kinerja.py 3 2       # uji coba: 3 citra x 2 pengulangan    -> folder hasil_uji_coba/
     python uji_kinerja.py olah      # hanya mengolah ulang data mentah di folder hasil/
 
@@ -52,8 +52,8 @@ from core.kombinasi import KOMBINASI
 
 SEED = 42
 ULANG_DEFAULT = 10
-N_CITRA_PENUH = 90
-FILE_SAMPEL = "sampel_90.csv"
+N_CITRA_PENUH = 30
+FILE_SAMPEL = "sampel_30.csv"
 FOLDER_SAMPEL = Path("sampel")
 
 # Cara meringkas 10 pengulangan menjadi 1 nilai per citra: "rata_rata" atau "median"
@@ -133,7 +133,7 @@ def path_citra(d):
 
 
 def urutan_kategori():
-    """Urutan kategori mengikuti kemunculan di sampel_90.csv (untuk merapikan tabel olahan)."""
+    """Urutan kategori mengikuti kemunculan di sampel_30.csv (untuk merapikan tabel olahan)."""
     try:
         urut = []
         for d in baca_sampel():

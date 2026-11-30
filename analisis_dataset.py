@@ -12,7 +12,8 @@ from pathlib import Path
 
 from PIL import Image
 
-KANDIDAT = [Path("/mnt/d/Perkuliahan/TA/dataset/chest_xray"),
+KANDIDAT = [Path("/mnt/d/Perkuliahan/TA/belajarTA/dataset/chest_xray"),
+            Path("/mnt/d/Perkuliahan/TA/dataset/chest_xray"),
             Path(r"D:\Perkuliahan\TA\dataset\chest_xray")]
 DATASET = next((p for p in KANDIDAT if p.exists()), None)
 if DATASET is None:

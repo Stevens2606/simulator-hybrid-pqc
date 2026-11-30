@@ -11,8 +11,9 @@ Rancangan mengikuti Bab III (subbab 3.6):
   /kinerja         -> Performance Comparison     (UC-04)
   /reset           -> menghapus data sesi
 
-Citra tetap berformat JPEG: paket tanda tangan disisipkan ke metadata JPEG (segmen APP15)
-tanpa mengompres ulang gambar, sehingga nilai piksel tidak berubah (lihat core/citra.py).
+Citra tetap berformat JPEG: paket tanda tangan biner (enam data) disisipkan ke metadata JPEG
+(segmen APP15) tanpa mengompres ulang gambar. Hash dihitung dari seluruh byte berkas di luar
+segmen paket, sehingga perubahan satu byte pun terdeteksi (lihat core/citra.py).
 
 Antarmuka menggunakan Bahasa Inggris (KNF-02). Status dan alasan dari core (Bahasa
 Indonesia) diterjemahkan di file ini sebelum ditampilkan. Script pengujian tetap memakai
@@ -74,6 +75,18 @@ ALASAN_EN = {
     "Tanda tangan pasca-kuantum tidak cocok.": "Post-quantum signature does not match.",
 }
 
+# Keterangan tambahan untuk citra INVALID, dari perbandingan hash tersimpan dan hash dihitung ulang.
+# Kunci di kiri HARUS sama persis dengan teks di core/proses.py (_keterangan). Tidak memengaruhi status.
+KETERANGAN_EN = {
+    "Isi berkas sama dengan saat ditandatangani; yang tidak cocok adalah tanda tangan "
+    "atau kunci penandatangannya.":
+        "The file content is the same as when it was signed; the signature or the signing key does not match.",
+    "Hash berkas berbeda dengan hash yang tercatat di paket: isi berkas berubah sejak "
+    "ditandatangani, atau paket berasal dari berkas lain.":
+        "The file hash differs from the hash recorded in the package: the file has changed since it "
+        "was signed, or the package comes from another file.",
+}
+
 MANIPULASI_EN = {
     "Perubahan satu piksel": "Single pixel change",
     "Penambahan objek (bercak) pada area paru": "Added spot (object) in the lung area",
@@ -95,6 +108,10 @@ def en_status(status):
 
 def en_alasan(alasan):
     return ALASAN_EN.get(alasan, alasan)
+
+
+def en_keterangan(teks):
+    return KETERANGAN_EN.get(teks, teks)
 
 
 app.jinja_env.globals["en_manipulasi"] = lambda nama: MANIPULASI_EN.get(nama, nama)
@@ -158,13 +175,18 @@ def ukuran_kunci(kunci):
 
 def ringkas_verifikasi(hasil):
     status = status_dari(hasil)
+    alasan = en_alasan(hasil.get("alasan", ""))
+    if hasil.get("keterangan"):                 # penjelasan tambahan dari hash tersimpan di paket
+        alasan = f"{alasan} {en_keterangan(hasil['keterangan'])}"
     return {
         "status": status,                       # status asli dari core (VALID / TIDAK VALID)
         "status_en": en_status(status),         # status yang ditampilkan (VALID / INVALID)
         "ecdsa": cocok(hasil, "ecdsa"),
         "pqc": cocok(hasil, "pqc"),
-        "alasan": en_alasan(hasil.get("alasan", "")),
+        "alasan": alasan,
         "kombinasi": hasil.get("kombinasi"),
+        "nama_berkas_asal": hasil.get("nama_berkas_asal"),
+        "hash_tersimpan": hasil.get("hash_tersimpan"),
         "waktu_ms": hasil.get("waktu_verifikasi_ms", 0.0),
     }
 
@@ -172,7 +194,7 @@ def ringkas_verifikasi(hasil):
 def gambar_pratinjau(data, sisi=520):
     """Gambar kecil untuk ditampilkan di browser saja (bukan file hasil).
 
-    data bisa berupa byte file JPEG atau objek citra (hasil manipulasi piksel di memori).
+    data berupa byte berkas JPEG (atau objek citra).
     Pratinjau hanya diperkecil untuk tampilan; file hasil penandatanganan tidak ikut diubah.
     """
     img = data.copy() if isinstance(data, Image.Image) else Image.open(io.BytesIO(data))
@@ -229,7 +251,7 @@ def sign():
                 pesan = "The file cannot be read as an image."
             if img is not None:
                 kunci = kunci_untuk(s, kombinasi)
-                jpeg_ttd, info = proses.tandatangani_citra(img, kunci)
+                jpeg_ttd, info = proses.tandatangani_citra(img, kunci, nama_berkas=berkas.filename)
                 cek = proses.verifikasi_citra(citra.buka_citra(jpeg_ttd), kunci_publik_sesi(s))
                 hasil = {
                     "id": secrets.token_hex(4),
@@ -339,7 +361,7 @@ def verifikasi():
         hasil["ada_paket"] = citra.baca_paket(img_uji) is not None
         hasil["manipulasi"] = label
         hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
-        s["uji"] = data_uji          # byte JPEG, atau citra di memori untuk manipulasi piksel
+        s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
         s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["waktu_ms"],
                              "hanya_verifikasi": True})
     return render_template("verifikasi.html", hasil=hasil, dipilih=dipilih, pesan=None,
@@ -368,8 +390,10 @@ def eksternal():
                 paket = citra.baca_paket(img)
                 if paket:
                     try:
-                        komb, sig_e, sig_p = citra.urai_paket(paket)
-                        paket_info = {"kombinasi": komb, "sig_ecdsa": len(sig_e), "sig_pqc": len(sig_p)}
+                        isi = citra.urai_paket(paket)
+                        paket_info = {"kombinasi": isi.kombinasi, "sig_ecdsa": len(isi.sig_ecdsa),
+                                      "sig_pqc": len(isi.sig_pqc), "nama_berkas": isi.nama_berkas,
+                                      "hash": isi.nilai_hash.hex()}
                     except Exception:
                         paket_info = None
                 hasil = ringkas_verifikasi(proses.verifikasi_citra(img, kunci_publik_sesi(s)))
