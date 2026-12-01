@@ -5,6 +5,7 @@ Semua waktu dalam milidetik (ms), diukur dengan time.perf_counter().
 
 Hash = SHA-256 atas seluruh byte berkas JPEG di luar segmen paket (lihat core/citra.py).
 Paket berisi enam data: versi, nama kombinasi, nama berkas asal, nilai hash, sigma1, sigma2.
+Berkas dengan lebih dari satu segmen paket langsung TIDAK VALID (Tabel 3.13 kondisi 1).
 Status VALID / TIDAK VALID hanya ditentukan oleh kedua tanda tangan terhadap hash yang
 DIHITUNG ULANG dari berkas yang diterima (aturan AND, Tabel 3.13). Nama berkas dan nilai
 hash di dalam paket hanya dipakai untuk keterangan penyebab kegagalan.
@@ -100,10 +101,13 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
              "waktu_baca_hash_ms": None, "waktu_cek_ttd_ms": None,
              "waktu_verifikasi_ecdsa_ms": None, "waktu_verifikasi_pqc_ms": None}
 
-    paket = citra.baca_paket(img)
+    daftar_paket = citra.baca_semua_paket(img)
+    paket = daftar_paket[0] if len(daftar_paket) == 1 else None
 
-    if paket is None:
+    if not daftar_paket:
         hasil["alasan"] = "Tanda tangan tidak ditemukan pada citra."
+    elif len(daftar_paket) > 1:
+        hasil["alasan"] = "Ditemukan lebih dari satu paket tanda tangan."
     else:
         try:
             isi = citra.urai_paket(paket)

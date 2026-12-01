@@ -6,7 +6,7 @@ Untuk setiap kombinasi hybrid dan setiap citra di sampel_30.csv:
                                     sama persis dengan berkas asli (hash berkas sama)
   2. Manipulasi citra (5 jenis) : piksel diubah, disimpan sebagai JPEG     -> harapan TIDAK VALID
   3. Manipulasi tanda tangan    : paket diubah lalu diverifikasi           -> harapan TIDAK VALID
-     (5 jenis, 6 kasus)
+     (6 jenis, 7 kasus)
 
 Cara pakai (di WSL, venv-wsl aktif, dari folder simulator_hybrid):
     python uji_fungsional.py              # 30 citra (lengkap)

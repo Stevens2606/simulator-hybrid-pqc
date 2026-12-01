@@ -12,7 +12,7 @@ beserta paket binernya. Keluaran setiap fungsi: BYTE BERKAS JPEG yang siap diver
 - Kompresi ulang JPEG: citra disimpan ulang sebagai JPEG kualitas JPEG_KUALITAS tanpa mengubah
   piksel secara sengaja, lalu paket yang sama disisipkan kembali.
 - Manipulasi TANDA TANGAN, subbab 3.9.3: data gambar tidak disentuh; yang diubah hanya segmen
-  paket di berkas JPEG (dihapus, diubah, ditukar, atau diganti).
+  paket di berkas JPEG (dihapus, diubah, ditukar, diganti, atau ditambah segmen kedua).
 
 Karena hash dihitung dari seluruh byte berkas di luar segmen paket, setiap manipulasi di atas
 mengubah hash (manipulasi citra) atau membuat tanda tangan tidak cocok (manipulasi tanda tangan).
@@ -148,6 +148,14 @@ def rusak_pqc_saja(img, paket, **_):
     return citra.simpan_citra(img, _paket_baru(paket, ubah_pqc=True))
 
 
+def tambah_paket_kedua(img, paket, **_):
+    """Segmen paket kedua berisi salinan paket asli disisipkan ke berkas yang sudah bertanda tangan.
+
+    Kedua paket sah, sehingga tanpa aturan "tepat satu paket" berkas ini akan lolos verifikasi.
+    """
+    return citra.tambahkan_segmen_paket(citra.simpan_citra(img, paket), paket)
+
+
 def tandatangani_ulang_kunci_penyerang(img, paket, **_):
     """Penyerang menghitung hash berkas dengan benar, tetapi menandatanganinya dengan kuncinya sendiri."""
     isi = citra.urai_paket(paket)
@@ -164,4 +172,5 @@ MANIPULASI_TANDA_TANGAN = {
     "Pemalsuan sebagian (ECDSA dirusak)": rusak_ecdsa_saja,
     "Pemalsuan sebagian (pasca-kuantum dirusak)": rusak_pqc_saja,
     "Penandatanganan ulang dengan kunci penyerang": tandatangani_ulang_kunci_penyerang,
+    "Penambahan paket kedua": tambah_paket_kedua,
 }

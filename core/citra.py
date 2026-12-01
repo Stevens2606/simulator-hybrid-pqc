@@ -26,6 +26,10 @@
 #   panjang sigma1         2 byte  | tanda tangan ECDSA (DER)
 #   panjang sigma2         4 byte  | tanda tangan pasca-kuantum
 #
+# Berkas yang benar berisi TEPAT SATU segmen HybridSignature. Berkas dengan lebih dari satu
+# segmen dinyatakan TIDAK VALID saat verifikasi (Tabel 3.13 kondisi 1), karena segmen paket
+# tidak ikut di-hash sehingga segmen tambahan tidak boleh dibiarkan.
+#
 # Nama berkas dan nilai hash di dalam paket TIDAK dipakai untuk memeriksa tanda tangan.
 # Pemeriksaan selalu memakai hash yang dihitung ulang dari berkas yang diterima; keduanya
 # hanya dipakai untuk menjelaskan penyebab kegagalan kepada pengguna.
@@ -225,20 +229,35 @@ def urai_paket(paket):
 
 
 # ---------------------------------------------------------------- membaca paket
-def baca_paket(sumber):
-    """Mengambil paket biner dari segmen APP15 "HybridSignature". None bila tidak ada.
+def baca_semua_paket(sumber):
+    """Mengambil isi SEMUA segmen APP15 "HybridSignature" (daftar bytes, urut dari depan).
 
+    Daftar kosong bila tidak ada. Berkas yang benar berisi tepat satu paket.
     sumber: bytes berkas JPEG, atau citra hasil buka_citra().
     """
     try:
         data = _byte_berkas(sumber)
         segmen, _ = _pecah_segmen_awal(data)
     except ValueError:
-        return None
-    for _, _, p, isi in segmen:
-        if _segmen_kita(p, isi):
-            return bytes(isi[len(ID_SEGMEN):])
-    return None
+        return []
+    return [bytes(isi[len(ID_SEGMEN):]) for _, _, p, isi in segmen if _segmen_kita(p, isi)]
+
+
+def baca_paket(sumber):
+    """Mengambil paket biner pertama dari segmen APP15 "HybridSignature". None bila tidak ada."""
+    daftar = baca_semua_paket(sumber)
+    return daftar[0] if daftar else None
+
+
+def tambahkan_segmen_paket(data_jpeg, paket):
+    """KHUSUS PENGUJIAN: menambahkan satu segmen paket lagi tanpa mencabut segmen yang sudah ada.
+
+    Dipakai untuk skenario "Penambahan paket kedua". Simulator sendiri selalu memakai
+    sisipkan_paket(), yang menjamin hanya ada satu segmen paket.
+    """
+    data = _byte_berkas(data_jpeg)
+    _, posisi = _pecah_segmen_awal(data)
+    return data[:posisi] + _buat_segmen(ID_SEGMEN + bytes(paket)) + data[posisi:]
 
 
 # ---------------------------------------------------------------- dipakai modul lain

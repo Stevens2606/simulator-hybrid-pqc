@@ -66,6 +66,8 @@ ALASAN_EN = {
         "Signature cannot be checked: signature not found in the image.",
     "Paket tanda tangan rusak atau tidak lengkap.":
         "Signature cannot be checked: signature package is incomplete.",
+    "Ditemukan lebih dari satu paket tanda tangan.":
+        "Signature cannot be checked: more than one signature package was found.",
     "Kunci publik untuk kombinasi ini tidak tersedia.":
         "Signature cannot be checked: public key is not available in this session.",
     "Citra asli dan tidak berubah sejak ditandatangani.": "Image has not changed since it was signed.",
@@ -99,6 +101,7 @@ MANIPULASI_EN = {
     "Pemalsuan sebagian (ECDSA dirusak)": "Partial forgery (ECDSA damaged)",
     "Pemalsuan sebagian (pasca-kuantum dirusak)": "Partial forgery (post-quantum damaged)",
     "Penandatanganan ulang dengan kunci penyerang": "Re-signing with the attacker's key",
+    "Penambahan paket kedua": "Second package added",
 }
 
 
