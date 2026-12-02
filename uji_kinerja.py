@@ -21,11 +21,20 @@ Cara pakai (WSL, venv-wsl aktif, dari folder proyek; tutup aplikasi lain, charge
 Berkas yang dihasilkan (di folder hasil/):
   mentah/<kode>.csv            data mentah per kombinasi, 1 baris = 1 pengukuran (ditulis bertahap)
   pengaturan.json              jumlah citra, pengulangan, seed, dan daftar kombinasi
-  data_mentah.xlsx / .csv      gabungan seluruh data mentah (+ sheet info_lingkungan)
-  hasil_olahan.xlsx            sheet per_citra : 10 pengulangan diringkas jadi 1 nilai per citra
-                               sheet ringkasan : per kombinasi x kategori -> n, rata-rata, SD, median, Q1, Q3, IQR
+  data_mentah.xlsx / .csv      gabungan seluruh data mentah:
+                               sheet data_mentah : 1 baris = 1 pengukuran (semua metrik berjajar)
+                               sheet per_operasi : 1 baris = 1 operasi pada 1 komponen algoritma
+                                                   (subbab 3.9.5: klasik/pasca-kuantum x pembangkitan
+                                                   kunci/penandatanganan/verifikasi)
+                               sheet info_lingkungan
+  data_mentah_per_operasi.csv  isi sheet per_operasi dalam CSV
+  hasil_olahan.xlsx            sheet per_citra : 10 pengulangan diringkas jadi 1 nilai MEDIAN per citra
+                               sheet ringkasan : per kombinasi x kategori -> n, rata-rata, SD, min, maks, median
                                sheet status    : jumlah VALID / TIDAK VALID per kombinasi
   hasil_olahan_per_citra.csv, hasil_olahan_ringkasan.csv   isi yang sama dalam CSV
+
+Persentase pertambahan ukuran file (metrik 8, Tabel 3.18) dihitung saat pengolahan:
+  pertambahan_file_persen = pertambahan_file_byte / file_asli_byte x 100
 
 Asumsi versi: Python 3.14, liboqs 0.16.0 + liboqs-python 0.16.0.1, cryptography, Pillow,
 psutil, openpyxl (untuk .xlsx; tanpa openpyxl hanya CSV yang dibuat).
@@ -56,8 +65,8 @@ N_CITRA_PENUH = 30
 FILE_SAMPEL = "sampel_30.csv"
 FOLDER_SAMPEL = Path("sampel")
 
-# Cara meringkas 10 pengulangan menjadi 1 nilai per citra: "rata_rata" atau "median"
-RINGKAS_PER_CITRA = "rata_rata"
+# Cara meringkas 10 pengulangan menjadi 1 nilai per citra: "median" (sesuai subbab 2.8 dan 3.9.5)
+RINGKAS_PER_CITRA = "median"
 
 # ---------------------------------------------------------------- kolom data mentah
 KOLOM_ID = ["kode", "label", "algoritma", "level_nist", "kurva_ecdsa", "pqc",
@@ -82,6 +91,19 @@ METRIK_UKURAN = [
 ]
 METRIK = METRIK_WAKTU + METRIK_UKURAN
 KOLOM = KOLOM_ID + METRIK
+
+# Metrik turunan, dihitung saat pengolahan (tidak ditulis ke data mentah per kombinasi)
+METRIK_TURUNAN = ["pertambahan_file_persen"]
+METRIK_OLAH = METRIK + METRIK_TURUNAN
+KOLOM_OLAH = KOLOM_ID + METRIK_OLAH
+
+# Format "per operasi" untuk data mentah (subbab 3.9.5)
+OPERASI = [("pembangkitan kunci", "waktu_keygen"),
+           ("penandatanganan", "waktu_ttd"),
+           ("verifikasi", "waktu_verifikasi")]
+KOLOM_PER_OPERASI = ["kode", "komponen", "algoritma_komponen", "citra", "kategori", "piksel",
+                     "file_asli_byte", "ulangan", "operasi", "waktu_ms",
+                     "kunci_publik_byte", "kunci_privat_byte", "tanda_tangan_byte"]
 
 
 # ---------------------------------------------------------------- bantuan umum
@@ -321,6 +343,8 @@ def ke_angka(b):
     for m in METRIK:
         hasil[m] = float(b[m]) if b[m] not in ("", None) else None
     hasil["ulangan"] = int(b["ulangan"])
+    asli, tambah = hasil.get("file_asli_byte"), hasil.get("pertambahan_file_byte")
+    hasil["pertambahan_file_persen"] = (100 * tambah / asli) if asli and tambah is not None else None
     try:
         hasil["level_nist"] = int(b["level_nist"])
     except (TypeError, ValueError):
@@ -329,16 +353,37 @@ def ke_angka(b):
 
 
 def statistik(nilai):
+    """Ringkasan sesuai subbab 3.9.5: rata-rata (Pers. 2.1), SD (Pers. 2.2, pembagi N-1),
+    minimum, maksimum, dan median sebagai pendamping."""
     n = len(nilai)
     if n == 0:
-        return {"n": 0, "rata_rata": None, "sd": None, "median": None, "q1": None, "q3": None, "iqr": None}
+        return {"n": 0, "rata_rata": None, "sd": None, "min": None, "maks": None, "median": None}
     sd = statistics.stdev(nilai) if n > 1 else 0.0          # SD sampel (pembagi n-1)
-    if n > 1:
-        q1, _, q3 = statistics.quantiles(nilai, n=4, method="inclusive")
-    else:
-        q1 = q3 = nilai[0]
     return {"n": n, "rata_rata": statistics.fmean(nilai), "sd": sd,
-            "median": statistics.median(nilai), "q1": q1, "q3": q3, "iqr": q3 - q1}
+            "min": min(nilai), "maks": max(nilai), "median": statistics.median(nilai)}
+
+
+def per_operasi(semua):
+    """Menyusun ulang data mentah: 1 pengukuran -> 6 baris (3 operasi x 2 komponen), subbab 3.9.5."""
+    def bulat_byte(x):
+        return int(x) if x is not None else None
+    hasil = []
+    for b in semua:
+        nama_pqc = b["label"].split(" + ", 1)[-1]
+        komponen = [("klasik", f"ECDSA {b['kurva_ecdsa']}", "ecdsa", "sig_ecdsa_byte"),
+                    ("pasca-kuantum", nama_pqc, "pqc", "sig_pqc_byte")]
+        for operasi, awalan in OPERASI:
+            for jenis, nama, akhiran, kolom_sig in komponen:
+                hasil.append({
+                    "kode": b["kode"], "komponen": jenis, "algoritma_komponen": nama,
+                    "citra": b["citra"], "kategori": b["kategori"], "piksel": b["piksel"],
+                    "file_asli_byte": bulat_byte(b["file_asli_byte"]), "ulangan": b["ulangan"],
+                    "operasi": operasi, "waktu_ms": b[f"{awalan}_{akhiran}_ms"],
+                    "kunci_publik_byte": bulat_byte(b[f"kunci_{akhiran}_publik_byte"]),
+                    "kunci_privat_byte": bulat_byte(b[f"kunci_{akhiran}_privat_byte"]),
+                    "tanda_tangan_byte": bulat_byte(b[kolom_sig]),
+                })
+    return hasil
 
 
 def ringkas(nilai):
@@ -427,9 +472,12 @@ def olah(folder):
 
     # 1) data mentah gabungan
     lingkungan = info_lingkungan(folder)
-    tulis_csv(folder / "data_mentah.csv", KOLOM, semua)
+    operasi = per_operasi(semua)
+    tulis_csv(folder / "data_mentah.csv", KOLOM_OLAH, semua)
+    tulis_csv(folder / "data_mentah_per_operasi.csv", KOLOM_PER_OPERASI, operasi)
     tulis_xlsx(folder / "data_mentah.xlsx",
-               {"data_mentah": (KOLOM, semua), "info_lingkungan": (["butir", "nilai"], lingkungan)})
+               {"data_mentah": (KOLOM_OLAH, semua), "per_operasi": (KOLOM_PER_OPERASI, operasi),
+                "info_lingkungan": (["butir", "nilai"], lingkungan)})
 
     # 2) per citra: pengulangan diringkas menjadi satu nilai per citra
     grup = defaultdict(list)
@@ -442,11 +490,11 @@ def olah(folder):
         baris = {k: daftar[0][k] for k in kolom_id_citra}
         baris["n_ulangan"] = len(daftar)
         baris["n_tidak_valid"] = sum(b["status_verifikasi"] != "VALID" for b in daftar)
-        for m in METRIK:
+        for m in METRIK_OLAH:
             baris[m] = ringkas([b[m] for b in daftar if b[m] is not None])
         per_citra.append(baris)
     per_citra.sort(key=kunci_urut)
-    kolom_per_citra = kolom_id_citra + ["n_ulangan", "n_tidak_valid"] + METRIK
+    kolom_per_citra = kolom_id_citra + ["n_ulangan", "n_tidak_valid"] + METRIK_OLAH
 
     # 3) ringkasan per kombinasi x kategori (dan "semua" kategori), N = jumlah citra
     kelompok = defaultdict(list)
@@ -456,17 +504,17 @@ def olah(folder):
     ringkasan = []
     for (kode, kategori), daftar in kelompok.items():
         k0 = daftar[0]
-        for m in METRIK:
+        for m in METRIK_OLAH:
             s = statistik([b[m] for b in daftar if b[m] is not None])
             ringkasan.append({"kode": kode, "label": k0["label"], "algoritma": k0["algoritma"],
                               "level_nist": k0["level_nist"], "kurva_ecdsa": k0["kurva_ecdsa"],
                               "kategori": kategori, "metrik": m, **s})
     urut_kat_semua = {**urut_kat, "semua": 998}
-    urut_metrik = {m: i for i, m in enumerate(METRIK)}
+    urut_metrik = {m: i for i, m in enumerate(METRIK_OLAH)}
     ringkasan.sort(key=lambda b: (urut_kode.get(b["kode"], 999), urut_kat_semua.get(b["kategori"], 999),
                                   urut_metrik[b["metrik"]]))
     kolom_ringkasan = ["kode", "label", "algoritma", "level_nist", "kurva_ecdsa", "kategori", "metrik",
-                       "n", "rata_rata", "sd", "median", "q1", "q3", "iqr"]
+                       "n", "rata_rata", "sd", "min", "maks", "median"]
 
     # 4) status verifikasi per kombinasi
     status = []
