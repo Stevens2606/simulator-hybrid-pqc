@@ -93,7 +93,7 @@
       <table class="table table-clean align-middle">
         <tbody>
           <tr><th class="ps-4" style="width:28%">Image</th><td class="pe-4">{{ hasil.nama }} · <span class="num-tabular">{{ hasil.lebar }} × {{ hasil.tinggi }}</span> pixels · mode {{ hasil.mode }}</td></tr>
-          <tr><th class="ps-4">SHA-256 hash (width, height, pixels)</th><td class="pe-4"><div class="hash-box mono">{{ hasil.hash }}</div></td></tr>
+          <tr><th class="ps-4">SHA-256 hash (all file bytes, excluding the signature segment)</th><td class="pe-4"><div class="hash-box mono">{{ hasil.hash }}</div></td></tr>
           <tr><th class="ps-4">ECDSA / post-quantum signature</th><td class="pe-4 num-tabular">{{ hasil.sig_ecdsa }} bytes / {{ hasil.sig_pqc }} bytes</td></tr>
           <tr><th class="ps-4">ECDSA / post-quantum public key</th><td class="pe-4 num-tabular">{{ hasil.kunci.ecdsa_publik }} bytes / {{ hasil.kunci.pqc_publik }} bytes</td></tr>
           <tr><th class="ps-4">ECDSA / post-quantum private key</th><td class="pe-4 num-tabular">{{ hasil.kunci.ecdsa_privat }} bytes / {{ hasil.kunci.pqc_privat }} bytes</td></tr>

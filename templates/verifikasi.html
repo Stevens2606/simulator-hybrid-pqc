@@ -111,9 +111,9 @@
             {%- endfor -%}</div></td></tr>
           <tr><th>Compared with hash at signing</th><td>
             {% if hasil.hash_ttd == hasil.hash_uji %}
-              <span class="state-mark is-ok"><i class="bi bi-check-circle-fill"></i> same</span> <span class="small text-muted-custom ms-1">pixels unchanged</span>
+              <span class="state-mark is-ok"><i class="bi bi-check-circle-fill"></i> same</span> <span class="small text-muted-custom ms-1">file unchanged</span>
             {% else %}
-              <span class="state-mark is-fail"><i class="bi bi-x-circle-fill"></i> different</span> <span class="small text-muted-custom ms-1">pixels changed (different characters are marked)</span>
+              <span class="state-mark is-fail"><i class="bi bi-x-circle-fill"></i> different</span> <span class="small text-muted-custom ms-1">file changed (different characters are marked)</span>
             {% endif %}</td></tr>
           <tr><th>Signature package</th><td>
             {% if hasil.ada_paket %}
