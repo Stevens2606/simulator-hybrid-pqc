@@ -5,6 +5,125 @@
   <p class="page-subtitle">Values come from the processes run in this session. The full research data is collected with the test script (30 images × 10 repetitions).</p>
 </div>
 
+<div class="card mb-4" id="batch">
+  <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-collection text-muted-custom"></i> Batch Test (multiple images at once)</div>
+  <div class="card-body">
+    <p class="small text-muted-custom mb-3">Upload a ZIP file or several JPEG images (up to {{ maks_batch }}). Every image is signed and verified once with each selected combination, without entering the images one by one. These values are a demonstration; the research data is collected with the test script.</p>
+
+    {% if pesan_batch %}
+    <div class="notice-box notice-warn mb-3"><i class="bi bi-exclamation-triangle-fill mt-1"></i><div>{{ pesan_batch }}</div></div>
+    {% endif %}
+
+    {% if batch and batch.status == 'berjalan' %}
+    <div id="batch-progres">
+      <div class="d-flex justify-content-between small mb-1">
+        <span>Running: <span id="batch-ket">{{ batch.keterangan }}</span></span>
+        <span class="num-tabular"><span id="batch-selesai">{{ batch.selesai }}</span> / {{ batch.total }}</span>
+      </div>
+      <div class="bar-track mb-3"><div class="batang" id="batch-batang" style="width:{{ 100 * batch.selesai / batch.total }}%; background:#5B7DB1"></div></div>
+      <form method="post" action="{{ url_for('batch_stop') }}"><button class="btn btn-outline-secondary btn-sm" type="submit"><i class="bi bi-stop-circle me-1"></i> Stop</button></form>
+    </div>
+    <script>
+      (function tanya() {
+        fetch("{{ url_for('batch_status') }}").then(r => r.json()).then(d => {
+          if (d.status !== "berjalan") { location.reload(); return; }
+          document.getElementById("batch-selesai").textContent = d.selesai;
+          document.getElementById("batch-ket").textContent = d.keterangan;
+          document.getElementById("batch-batang").style.width = (100 * d.selesai / d.total) + "%";
+          setTimeout(tanya, 1000);
+        }).catch(() => setTimeout(tanya, 2000));
+      })();
+    </script>
+    {% else %}
+    <form method="post" action="{{ url_for('batch_mulai') }}" enctype="multipart/form-data">
+      <div class="mb-3">
+        <label class="form-label fw-medium" for="berkas">Images (ZIP or JPEG files)</label>
+        <input class="form-control" type="file" id="berkas" name="berkas" accept=".zip,.jpg,.jpeg" multiple required>
+      </div>
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="form-label fw-medium mb-0">Hybrid combinations</span>
+        <span class="small">
+          <a href="#" onclick="document.querySelectorAll('.cek-batch').forEach(c => c.checked = true); return false;">Select all</a> ·
+          <a href="#" onclick="document.querySelectorAll('.cek-batch').forEach(c => c.checked = false); return false;">Clear</a>
+        </span>
+      </div>
+      <div class="row g-2 mb-3">
+        {% for algoritma, daftar in kelompok %}
+        <div class="col-md-6 col-xl-4">
+          <div class="small text-muted-custom mb-1">{{ algoritma }}</div>
+          {% for kode, data in daftar %}
+          <div class="form-check">
+            <input class="form-check-input cek-batch" type="checkbox" name="kombinasi" value="{{ kode }}" id="b-{{ loop.index }}-{{ algoritma }}" checked>
+            <label class="form-check-label small" for="b-{{ loop.index }}-{{ algoritma }}">{{ kode_k[kode] }} · {{ data.label }}</label>
+          </div>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+      <button type="submit" class="btn btn-primary"><i class="bi bi-play-circle me-1"></i> Run Batch Test</button>
+      <span class="small text-muted-custom ms-2">With all 17 combinations, 30 images can take several minutes because SLH-DSA "s" variants are slow.</span>
+    </form>
+    {% endif %}
+
+    {% if batch and batch.status in ('selesai', 'dibatalkan', 'gagal') %}
+    <hr>
+    {% if batch.status == 'gagal' %}
+    <div class="notice-box notice-warn"><i class="bi bi-x-octagon-fill mt-1"></i><div>The batch test stopped because of an error: {{ batch.galat }}</div></div>
+    {% else %}
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div class="small">
+        <b>{{ 'Finished' if batch.status == 'selesai' else 'Stopped' }}:</b>
+        {{ batch.baris|length }} of {{ batch.total }} runs ({{ batch.n_citra }} images × {{ batch.n_kombinasi }} combinations)
+        in {{ '%.1f'|format(batch.durasi_s) }} s.
+      </div>
+      {% if batch.baris %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('batch_unduh') }}"><i class="bi bi-download me-1"></i> Download details (CSV)</a>{% endif %}
+    </div>
+    {% if ringkasan_batch %}
+    <div class="table-responsive">
+      <table class="table table-clean table-hover align-middle mb-0">
+        <thead class="table-head-surface">
+          <tr>
+            <th class="ps-3">Code</th><th>Combination</th>
+            <th class="text-end">VALID</th>
+            <th class="text-end">Key generation (ms)</th>
+            <th class="text-end">Signing (ms)</th>
+            <th class="text-end">Total signing process (ms)</th>
+            <th class="text-end">Verification (ms)</th>
+            <th class="text-end">Total verification process (ms)</th>
+            <th class="text-end">PQ signature (B)</th>
+            <th class="text-end pe-3">File increase (%)</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for r in ringkasan_batch %}
+          <tr>
+            <td class="ps-3 num-tabular text-muted-custom">{{ r.kode_k }}</td>
+            <td class="fw-medium">{{ KOMBINASI[r.kombinasi].label }}</td>
+            <td class="text-end num-tabular {{ '' if r.n_valid == r.n else 'text-danger fw-semibold' }}">{{ r.n_valid }}/{{ r.n }}</td>
+            <td class="text-end num-tabular">{{ '%.3f'|format(r.keygen) }}</td>
+            <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(r.ttd) }}</td>
+            <td class="text-end num-tabular">{{ '%.3f'|format(r.total) }}</td>
+            <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(r.verif) }}</td>
+            <td class="text-end num-tabular">{{ '%.3f'|format(r.verif_total) }}</td>
+            <td class="text-end num-tabular">{{ r.sig_pqc }}</td>
+            <td class="text-end num-tabular pe-3">{{ '%.2f'|format(r.persen) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="small text-muted-custom mt-2">Times are averages over the images in this batch (one run per image). Key generation is done once per combination.</div>
+    {% endif %}
+    {% endif %}
+    {% if batch.dilewati %}
+    <div class="small mt-3"><b>Skipped files:</b>
+      {% for nama, alasan in batch.dilewati %}<div class="text-muted-custom">{{ nama }}: {{ alasan }}</div>{% endfor %}
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+
 {% if not baris %}
   <div class="notice-box notice-info">
     <i class="bi bi-info-circle-fill mt-1"></i>

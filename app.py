@@ -33,11 +33,13 @@ lalu buka http://127.0.0.1:5000 di browser.
 
 import io
 import secrets
+import csv
 import statistics
+import threading
 import time
 from pathlib import Path
 
-from flask import Flask, abort, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from core import proses
 
@@ -50,6 +52,7 @@ app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024   # batas unggah 30 MB
 app.jinja_env.globals["zip"] = zip                    # dipakai template untuk menandai karakter hash yang berbeda
 
 _SESI = {}                     # {kode_sesi: data sesi}, hanya di memori server
+_BATCH = {}                    # {kode_sesi: status uji banyak citra}, dijalankan di thread terpisah
 MAKS_CITRA_PER_SESI = 20       # agar memori server tidak penuh
 
 # Urutan dan warna keluarga algoritma (untuk pilihan kombinasi, tabel, dan grafik)
@@ -370,6 +373,10 @@ def eksternal():
 # ---------------------------------------------------------------- F-04 Performance Comparison
 @app.route("/kinerja")
 def kinerja():
+    return _tampilkan_kinerja()
+
+
+def _tampilkan_kinerja(pesan_batch=None):
     s = sesi()
     baris = []
     for k, data in KOMBINASI.items():
@@ -396,11 +403,112 @@ def kinerja():
     maks_ttd = max([b["ttd"] for b in baris] + [1e-9])
     maks_ver = max([b["verif"] for b in baris] + [1e-9])
     legenda = [(a, WARNA_ALGORITMA[a]) for a in URUTAN_ALGORITMA if any(b["algoritma"] == a for b in baris)]
-    return render_template("kinerja.html", baris=baris, maks_ttd=maks_ttd, maks_ver=maks_ver, legenda=legenda)
+    batch = _BATCH.get(session.get("kode"))
+    return render_template("kinerja.html", baris=baris, maks_ttd=maks_ttd, maks_ver=maks_ver, legenda=legenda,
+                           batch=batch, ringkasan_batch=_ringkasan_batch(batch), pesan_batch=pesan_batch,
+                           kode_k=KODE_K, kelompok=kombinasi_per_algoritma(), maks_batch=proses.MAKS_BATCH_CITRA)
+
+
+# ---------------------------------------------------------------- F-04 Batch Test (banyak citra sekaligus)
+# Banyak citra (ZIP atau beberapa JPEG) diuji dengan kombinasi yang dipilih dalam satu kali proses.
+# Prosesnya bisa beberapa menit (SLH-DSA varian s lambat), jadi dijalankan di thread terpisah dan
+# halaman menanyakan progresnya setiap detik. Hasilnya untuk demonstrasi, bukan data Bab IV.
+def _ringkasan_batch(batch):
+    """Rata-rata per kombinasi dari hasil batch, urut K1-K17."""
+    if not batch or not batch["baris"]:
+        return []
+    hasil = []
+    for k in KOMBINASI:
+        b = [x for x in batch["baris"] if x["kombinasi"] == k]
+        if not b:
+            continue
+        rata = lambda kunci: statistics.mean(x[kunci] for x in b if x[kunci] is not None)
+        hasil.append({
+            "kombinasi": k, "kode_k": KODE_K[k], "n": len(b),
+            "n_valid": sum(x["status"] == "VALID" for x in b),
+            "keygen": batch["keygen_ms"].get(k, 0.0),
+            "ttd": rata("waktu_tanda_tangan_ms"), "total": rata("waktu_penandatanganan_total_ms"),
+            "verif": rata("waktu_cek_ttd_ms"), "verif_total": rata("waktu_verifikasi_total_ms"),
+            "sig_pqc": b[-1]["sig_pqc_byte"], "persen": rata("pertambahan_file_persen"),
+        })
+    return hasil
+
+
+def _jalankan_batch(job, daftar_citra, daftar_kombinasi):
+    """Isi thread latar belakang: memanggil proses.uji_batch dan mencatat progres ke job."""
+    def progres(selesai, total, keterangan):
+        job.update(selesai=selesai, total=total, keterangan=keterangan)
+    try:
+        job["baris"], job["keygen_ms"] = proses.uji_batch(
+            daftar_citra, daftar_kombinasi, progres=progres, dibatalkan=lambda: job["batal"])
+        job["status"] = "dibatalkan" if job["batal"] else "selesai"
+    except Exception as e:                       # galat ditampilkan, server tetap berjalan
+        job["status"], job["galat"] = "gagal", f"{type(e).__name__}: {e}"
+    job["durasi_s"] = time.time() - job["mulai"]
+
+
+@app.route("/kinerja/batch", methods=["POST"])
+def batch_mulai():
+    sesi()
+    kode = session["kode"]
+    lama = _BATCH.get(kode)
+    if lama and lama["status"] == "berjalan":
+        return _tampilkan_kinerja("A batch test is still running. Please wait or stop it first.")
+    berkas = [(f.filename, f.read()) for f in request.files.getlist("berkas") if f and f.filename]
+    daftar_kombinasi = [k for k in request.form.getlist("kombinasi") if k in KOMBINASI]
+    if not berkas:
+        return _tampilkan_kinerja("Please choose a ZIP file or several JPEG images first.")
+    if not daftar_kombinasi:
+        return _tampilkan_kinerja("Please choose at least one hybrid combination.")
+    daftar_citra, dilewati = proses.baca_berkas_batch(berkas)
+    if not daftar_citra:
+        return _tampilkan_kinerja("No JPEG image could be read from the uploaded files.")
+    job = {"status": "berjalan", "selesai": 0, "total": len(daftar_citra) * len(daftar_kombinasi),
+           "keterangan": "", "batal": False, "galat": None, "baris": [], "keygen_ms": {},
+           "n_citra": len(daftar_citra), "n_kombinasi": len(daftar_kombinasi),
+           "dilewati": dilewati, "mulai": time.time(), "durasi_s": None}
+    _BATCH[kode] = job
+    threading.Thread(target=_jalankan_batch, args=(job, daftar_citra, daftar_kombinasi), daemon=True).start()
+    return redirect(url_for("kinerja") + "#batch")
+
+
+@app.route("/kinerja/batch/status")
+def batch_status():
+    job = _BATCH.get(session.get("kode"))
+    if not job:
+        return jsonify({"status": "kosong"})
+    return jsonify({k: job[k] for k in ("status", "selesai", "total", "keterangan", "galat")})
+
+
+@app.route("/kinerja/batch/stop", methods=["POST"])
+def batch_stop():
+    job = _BATCH.get(session.get("kode"))
+    if job and job["status"] == "berjalan":
+        job["batal"] = True
+    return redirect(url_for("kinerja") + "#batch")
+
+
+@app.route("/kinerja/batch/unduh")
+def batch_unduh():
+    """Rincian hasil batch (1 baris = 1 citra x 1 kombinasi) dalam CSV."""
+    job = _BATCH.get(session.get("kode"))
+    if not job or not job["baris"]:
+        abort(404)
+    teks = io.StringIO()
+    kolom = ["kode"] + list(job["baris"][0].keys())
+    w = csv.DictWriter(teks, fieldnames=kolom)
+    w.writeheader()
+    for x in job["baris"]:
+        w.writerow({"kode": KODE_K[x["kombinasi"]], **x})
+    return send_file(io.BytesIO(teks.getvalue().encode("utf-8")), mimetype="text/csv",
+                     as_attachment=True, download_name="batch_test_results.csv")
 
 
 @app.route("/reset")
 def reset():
+    job = _BATCH.pop(session.get("kode"), None)
+    if job:
+        job["batal"] = True                      # hentikan batch yang masih berjalan
     _SESI.pop(session.get("kode"), None)
     session.clear()
     return redirect(url_for("beranda"))

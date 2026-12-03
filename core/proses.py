@@ -252,3 +252,105 @@ def pratinjau(data, sisi=520):
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=90)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- uji banyak citra sekaligus (batch)
+# Dipakai bagian "Batch Test" di halaman Performance Comparison. Hasilnya untuk demonstrasi:
+# setiap citra diproses SATU kali per kombinasi. Data penelitian Bab IV tetap dari uji_kinerja.py
+# (30 citra x 10 pengulangan pada lingkungan terkontrol).
+
+MAKS_BATCH_CITRA = 30          # sama dengan jumlah citra sampel penelitian
+_EKSTENSI_JPEG = (".jpg", ".jpeg")
+
+
+def baca_berkas_batch(berkas):
+    """Mengumpulkan citra JPEG dari unggahan: berkas .zip dan/atau beberapa berkas .jpg/.jpeg.
+
+    berkas  : daftar (nama_berkas, isi_bytes) dari form unggah
+    Mengembalikan (daftar_citra, dilewati):
+      daftar_citra : [(nama, isi_bytes)] paling banyak MAKS_BATCH_CITRA, urut sesuai unggahan
+      dilewati     : [(nama, alasan)] berkas yang tidak dipakai beserta alasannya
+    Isi zip dibaca langsung di memori, tidak diekstrak ke disk.
+    """
+    import zipfile
+    from pathlib import PurePosixPath
+
+    calon, dilewati = [], []
+    for nama, isi in berkas:
+        if nama.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(isi)) as arsip:
+                    for info in arsip.infolist():
+                        bagian = PurePosixPath(info.filename)
+                        if info.is_dir() or "__MACOSX" in bagian.parts or bagian.name.startswith("."):
+                            continue                                  # folder dan berkas sistem macOS
+                        if bagian.suffix.lower() not in _EKSTENSI_JPEG:
+                            dilewati.append((bagian.name, "not a JPEG file"))
+                            continue
+                        calon.append((bagian.name, arsip.read(info)))
+            except zipfile.BadZipFile:
+                dilewati.append((nama, "the ZIP file cannot be read"))
+        elif nama.lower().endswith(_EKSTENSI_JPEG):
+            calon.append((nama, isi))
+        else:
+            dilewati.append((nama, "not a JPEG or ZIP file"))
+
+    daftar = []
+    for nama, isi in calon:
+        if len(daftar) >= MAKS_BATCH_CITRA:
+            dilewati.append((nama, f"more than {MAKS_BATCH_CITRA} images"))
+            continue
+        try:
+            citra.buka_citra(isi)                                     # pastikan benar-benar JPEG
+        except Exception:
+            dilewati.append((nama, "the file cannot be read as a JPEG image"))
+            continue
+        daftar.append((nama, isi))
+    return daftar, dilewati
+
+
+def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None):
+    """Menandatangani lalu memverifikasi setiap citra dengan setiap kombinasi yang dipilih.
+
+    daftar_citra     : [(nama, isi_bytes)] dari baca_berkas_batch()
+    daftar_kombinasi : kode kombinasi, mis. ["ECDSA-P256+ML-DSA-44", ...]
+    progres          : fungsi opsional progres(selesai, total, keterangan) untuk tampilan web
+    dibatalkan       : fungsi opsional tanpa argumen; bila mengembalikan True, proses berhenti
+    Kunci dibangkitkan SATU kali per kombinasi (seperti satu sesi penandatangan).
+    Mengembalikan (baris, keygen_ms): baris = satu dict per citra x kombinasi.
+    """
+    total = len(daftar_citra) * len(daftar_kombinasi)
+    selesai, baris, keygen_ms = 0, [], {}
+    for kombinasi in daftar_kombinasi:
+        if dibatalkan and dibatalkan():
+            break
+        kunci, rinci = ukur_keygen_rinci(kombinasi)
+        keygen_ms[kombinasi] = rinci["keygen_total_ms"]
+        kunci_pub = {kombinasi: hybrid.kunci_publik_dari(kunci)}
+        for nama, isi in daftar_citra:
+            if dibatalkan and dibatalkan():
+                break
+            if progres:
+                progres(selesai, total, f"{KOMBINASI[kombinasi]['label']} · {nama}")
+            img = citra.buka_citra(isi)
+            jpeg_ttd, info = tandatangani_citra(img, kunci, nama_berkas=nama)
+            cek = verifikasi_citra(citra.buka_citra(jpeg_ttd), kunci_pub)
+            baris.append({
+                "citra": nama,
+                "kombinasi": kombinasi,
+                "status": cek["status"],
+                "waktu_tanda_tangan_ms": info["waktu_tanda_tangan_ms"],     # penandatanganan (Tabel 2.7)
+                "waktu_penandatanganan_total_ms": info["waktu_total_ms"],
+                "waktu_cek_ttd_ms": cek["waktu_cek_ttd_ms"],                 # verifikasi (Tabel 2.7)
+                "waktu_verifikasi_total_ms": cek["waktu_verifikasi_ms"],
+                "sig_ecdsa_byte": info["ukuran_sig_ecdsa"],
+                "sig_pqc_byte": info["ukuran_sig_pqc"],
+                "file_asli_byte": info["ukuran_file_asli"],
+                "pertambahan_file_byte": info["pertambahan_file"],
+                "pertambahan_file_persen": (100.0 * info["pertambahan_file"] / info["ukuran_file_asli"]
+                                            if info["ukuran_file_asli"] else 0.0),
+            })
+            selesai += 1
+    if progres:
+        progres(selesai, total, "")
+    return baris, keygen_ms
