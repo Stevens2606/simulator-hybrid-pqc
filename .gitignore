@@ -4,11 +4,10 @@ venv-wsl/
 __pycache__/
 *.pyc
 
-# Citra uji (dataset punya lisensi sendiri; data RS tidak boleh diunggah)
+# Dataset lengkap dan citra lain tidak diunggah (sampel/ 30 citra uji tetap diunggah)
 contoh_citra/
 dataset/
 keluaran/
-sampel/
 
 hasil/
 hasil_uji_coba/
