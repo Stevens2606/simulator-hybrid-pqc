@@ -281,7 +281,9 @@ def baca_berkas_batch(berkas):
             try:
                 with zipfile.ZipFile(io.BytesIO(isi)) as arsip:
                     for info in arsip.infolist():
-                        bagian = PurePosixPath(info.filename)
+                        # zip buatan Windows kadang memakai '\\' sebagai pemisah folder;
+                        # disamakan dengan '/' agar yang dipakai hanya nama berkasnya
+                        bagian = PurePosixPath(info.filename.replace("\\", "/"))
                         if info.is_dir() or "__MACOSX" in bagian.parts or bagian.name.startswith("."):
                             continue                                  # folder dan berkas sistem macOS
                         if bagian.suffix.lower() not in _EKSTENSI_JPEG:
