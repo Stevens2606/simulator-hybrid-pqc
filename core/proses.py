@@ -1,6 +1,8 @@
 """Alur lengkap tanda tangan dan verifikasi citra, beserta pengukuran waktunya.
 
 Dipakai bersama oleh simulator (app.py) dan script pengujian (uji_kinerja.py, uji_fungsional.py).
+app.py HANYA memanggil modul ini (Tabel 3.15): fungsi bantuan untuk antarmuka web, seperti
+hash untuk ditampilkan, isi paket, citra uji, dan pratinjau, ada di bagian paling bawah file ini.
 Semua waktu dalam milidetik (ms), diukur dengan time.perf_counter().
 
 Hash = SHA-256 atas seluruh byte berkas JPEG di luar segmen paket (lihat core/citra.py).
@@ -11,9 +13,14 @@ DIHITUNG ULANG dari berkas yang diterima (aturan AND, Tabel 3.13). Nama berkas d
 hash di dalam paket hanya dipakai untuk keterangan penyebab kegagalan.
 """
 
+import io
 import time
 
-from core import citra, hybrid
+from cryptography.hazmat.primitives import serialization
+from PIL import Image
+
+from core import citra, hybrid, manipulasi
+from core.kombinasi import KOMBINASI
 
 
 def _ms(t_awal, t_akhir):
@@ -152,3 +159,96 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
 
     hasil["waktu_verifikasi_ms"] = _ms(t0, time.perf_counter())   # total verifikasi
     return hasil
+
+# ---------------------------------------------------------------- layanan untuk antarmuka web
+# Fungsi di bawah ini hanya meneruskan pekerjaan ke citra.py, hybrid.py, dan manipulasi.py,
+# supaya app.py cukup memanggil proses.py (ketergantungan satu arah, Tabel 3.15 dan Gambar 3.7).
+
+MANIPULASI_CITRA = list(manipulasi.MANIPULASI_CITRA)                # nama 5 manipulasi citra
+MANIPULASI_TANDA_TANGAN = list(manipulasi.MANIPULASI_TANDA_TANGAN)  # nama 7 manipulasi tanda tangan
+
+
+def buka_citra(data):
+    """Membuka byte berkas JPEG menjadi objek citra (melempar galat bila bukan citra)."""
+    return citra.buka_citra(data)
+
+
+def hash_hex(sumber):
+    """Nilai hash SHA-256 berkas (di luar segmen paket) dalam heksadesimal, untuk ditampilkan."""
+    return citra.hitung_hash(sumber).hex()
+
+
+def ada_paket(sumber):
+    """True bila berkas memuat paket tanda tangan."""
+    return citra.baca_paket(sumber) is not None
+
+
+def info_paket(sumber):
+    """Isi paket untuk ditampilkan: dict, atau None bila paket tidak ada atau rusak."""
+    paket = citra.baca_paket(sumber)
+    if paket is None:
+        return None
+    try:
+        isi = citra.urai_paket(paket)
+    except ValueError:
+        return None
+    return {"kombinasi": isi.kombinasi, "nama_berkas": isi.nama_berkas, "hash": isi.nilai_hash.hex(),
+            "sig_ecdsa": len(isi.sig_ecdsa), "sig_pqc": len(isi.sig_pqc)}
+
+
+def kunci_publik(kunci_per_kombinasi):
+    """{kombinasi: pasangan kunci} -> {kombinasi: kunci publik saja}. Kunci privat tidak ikut."""
+    return {k: hybrid.kunci_publik_dari(v) for k, v in kunci_per_kombinasi.items()}
+
+
+def _panjang_kunci(obj):
+    """Panjang kunci dalam byte: bytes apa adanya, kunci ECDSA privat 32 byte, publik 65 byte."""
+    if obj is None:
+        return None
+    if isinstance(obj, (bytes, bytearray)):
+        return len(obj)
+    if hasattr(obj, "private_numbers"):                      # kunci privat ECDSA
+        return (obj.curve.key_size + 7) // 8
+    if hasattr(obj, "public_bytes"):                         # kunci publik ECDSA, titik tak termampatkan
+        return len(obj.public_bytes(serialization.Encoding.X962,
+                                    serialization.PublicFormat.UncompressedPoint))
+    return None
+
+
+def ukuran_kunci(kunci):
+    """Ukuran keempat kunci dalam byte, untuk halaman Sign Image dan Performance Comparison."""
+    return {"ecdsa_publik": _panjang_kunci(kunci.get("ecdsa_publik")),
+            "ecdsa_privat": _panjang_kunci(kunci.get("ecdsa_privat")),
+            "pqc_publik": _panjang_kunci(kunci.get("pqc_publik")),
+            "pqc_privat": _panjang_kunci(kunci.get("pqc_privat"))}
+
+
+def buat_citra_uji(jenis, data_bertanda, data_lain=None):
+    """Membuat berkas uji dari citra bertanda tangan (halaman Status and Verification).
+
+    jenis      : None/"tanpa" (tanpa gangguan), atau salah satu nama di MANIPULASI_CITRA /
+                 MANIPULASI_TANDA_TANGAN
+    data_lain  : byte berkas lain yang ditandatangani dengan kombinasi sama (untuk penukaran paket)
+    Mengembalikan byte berkas JPEG hasil manipulasi. ValueError bila jenis tidak dikenal.
+    """
+    if jenis in (None, "", "tanpa"):
+        return data_bertanda
+    img = citra.buka_citra(data_bertanda)
+    paket = citra.baca_paket(img)
+    if jenis in manipulasi.MANIPULASI_CITRA:
+        return manipulasi.MANIPULASI_CITRA[jenis](img, paket)
+    if jenis in manipulasi.MANIPULASI_TANDA_TANGAN:
+        paket_lain = citra.baca_paket(citra.buka_citra(data_lain)) if data_lain else None
+        return manipulasi.MANIPULASI_TANDA_TANGAN[jenis](img, paket, paket_citra_lain=paket_lain)
+    raise ValueError(f"Jenis manipulasi tidak dikenal: {jenis}")
+
+
+def pratinjau(data, sisi=520):
+    """Gambar kecil (JPEG) untuk ditampilkan di peramban saja; berkas hasil tidak diubah."""
+    img = Image.open(io.BytesIO(data))
+    img.thumbnail((sisi, sisi))
+    if img.mode not in ("L", "RGB"):
+        img = img.convert("L")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()

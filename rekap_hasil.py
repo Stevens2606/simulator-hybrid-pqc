@@ -1,56 +1,103 @@
 """Rekap hasil pengujian untuk Bab IV: tabel ringkasan dan grafik.
 
 Membaca:
-  - hasil_uji_fungsional.csv  (dari uji_fungsional.py)
-  - hasil_uji_kinerja.csv     (dari uji_kinerja.py)
+  - hasil_uji_fungsional.csv            (dari uji_fungsional.py, di folder proyek)
+  - <folder>/hasil_olahan_per_citra.csv (dari uji_kinerja.py; 1 baris = 1 kombinasi x 1 citra,
+                                         berisi MEDIAN dari 10 pengulangan)
 
-Menghasilkan folder hasil_rekap/ berisi:
-  Tabel (CSV + XLSX dengan nama sama, angka memakai koma desimal agar mudah ditempel ke Word;
-         buka versi .xlsx di Excel):
-    tabel_fungsional_skenario.csv   sesuai harapan per kombinasi dan skenario
-    tabel_fungsional_jenis.csv      sesuai harapan per jenis manipulasi
-    tabel_waktu.csv                 rata-rata ± SD waktu per kombinasi dan kategori
-    tabel_ukuran.csv                ukuran kunci, tanda tangan, paket, pertambahan file
-    tabel_memori.csv                memori puncak per kombinasi dan kategori
+Cara meringkas mengikuti rancangan pengujian kinerja (subbab 3.8.5):
+  10 pengulangan -> 1 median per citra (sudah dikerjakan uji_kinerja.py)
+  median per citra -> rata-rata dan SD (pembagi N-1) per kombinasi x kategori, N = jumlah citra
+
+Istilah waktu yang dipakai (sama dengan laporan):
+  - waktu penandatanganan = waktu_tanda_tangan_ms : ECDSA + pasca-kuantum saja (Tabel 2.7)
+  - waktu verifikasi      = waktu_cek_ttd_ms      : pemeriksaan ECDSA + pasca-kuantum saja
+  - waktu proses penandatanganan keseluruhan = waktu_penandatanganan_total_ms
+        (hash berkas + tanda tangan + menyisipkan paket ke segmen APP15)
+  - waktu proses verifikasi keseluruhan      = waktu_verifikasi_total_ms
+        (baca paket + hash ulang + pemeriksaan kedua tanda tangan)
+
+Menghasilkan folder <folder>/rekap/ berisi:
+  Tabel (CSV pemisah ';' + XLSX; angka memakai koma desimal agar mudah ditempel ke Word):
+    tabel_fungsional_skenario     sesuai harapan per kombinasi dan skenario
+    tabel_fungsional_jenis        sesuai harapan per jenis manipulasi (semua kombinasi)
+    tabel_waktu                   rata-rata ± SD waktu per kombinasi dan kategori
+    tabel_waktu_komponen          waktu ECDSA dan pasca-kuantum terpisah (semua citra)
+    tabel_ukuran                  ukuran kunci, tanda tangan, paket, pertambahan file
   Grafik (PNG 300 dpi):
-    grafik_1_waktu_tanda_tangan.png
+    grafik_1_waktu_penandatanganan.png
     grafik_2_waktu_verifikasi.png
-    grafik_3_komponen_penandatanganan.png
+    grafik_3_komponen_penandatanganan.png   (porsi hash / ECDSA / PQC / sisip paket)
     grafik_4_waktu_keygen.png
     grafik_5_ukuran.png
-    grafik_6_memori.png
-    grafik_7_verifikasi_vs_piksel.png
+    grafik_6_ecdsa_vs_pqc.png               (komponen klasik vs pasca-kuantum)
+    grafik_7_pengaruh_ukuran_berkas.png     (waktu hash terhadap ukuran berkas)
 
-Cara pakai (di WSL, venv-wsl aktif, dari folder simulator_hybrid):
-    python rekap_hasil.py
+Cara pakai (WSL, venv-wsl aktif, dari folder proyek):
+    python rekap_hasil.py                  # data lengkap di folder hasil/
+    python rekap_hasil.py hasil_uji_coba   # data uji coba
+
+Asumsi versi: Python 3.11+ (diuji 3.11 dan dirancang untuk 3.14), matplotlib 3.x,
+numpy, openpyxl 3.1 (opsional; tanpa openpyxl hanya CSV yang dibuat).
+Urutan dan nama kombinasi diambil dari core/kombinasi.py, jadi kombinasi baru
+otomatis ikut terekap tanpa mengubah script ini (KNF-07).
 """
 
 import csv
 import statistics as st
+import sys
 from collections import defaultdict
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-import numpy as np
-from matplotlib.ticker import FuncFormatter
+try:
+    import matplotlib
+    matplotlib.use("Agg")                      # tanpa layar (WSL)
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.ticker import FuncFormatter, NullFormatter
+except ImportError as e:
+    sys.exit(f"Pustaka grafik belum terpasang ({e.name}). Pasang dengan: pip install matplotlib numpy")
 
-KELUAR = Path("hasil_rekap")
-KOMBINASI = ["ECDSA-P256+ML-DSA-44", "ECDSA-P256+Falcon-512", "ECDSA-P256+SLH-DSA-SHA2-128f"]
-LABEL = {"ECDSA-P256+ML-DSA-44": "ECDSA + ML-DSA-44",
-         "ECDSA-P256+Falcon-512": "ECDSA + Falcon-512",
-         "ECDSA-P256+SLH-DSA-SHA2-128f": "ECDSA + SLH-DSA-128f"}
-WARNA = {"ECDSA-P256+ML-DSA-44": "#2a78d6",           # biru
-         "ECDSA-P256+Falcon-512": "#eb6834",           # oranye
-         "ECDSA-P256+SLH-DSA-SHA2-128f": "#1baf7a"}    # hijau toska
+from core.kombinasi import KOMBINASI
+
+FILE_FUNGSIONAL = Path("hasil_uji_fungsional.csv")
+NAMA_PER_CITRA = "hasil_olahan_per_citra.csv"
 KATEGORI = ["Kecil", "Sedang", "Besar"]
-TINTA, TINTA_2, GARIS = "#1d232b", "#5b6472", "#e3e6ea"
+
+# Warna: palet kategorikal yang sudah dicek aman untuk buta warna (urutan tetap).
+BIRU, ORANYE, TOSKA, KUNING = "#257de0", "#f47230", "#00b894", "#f2a600"
+WARNA_KAT = {"Kecil": BIRU, "Sedang": ORANYE, "Besar": TOSKA}
+TINTA, TINTA_2, GARIS = "#191919", "#666666", "#e3e6ea"
 
 plt.rcParams.update({
-    "font.family": "serif", "font.size": 10, "axes.edgecolor": GARIS, "axes.labelcolor": TINTA,
+    "font.family": "serif", "font.size": 9, "axes.edgecolor": GARIS, "axes.labelcolor": TINTA,
     "xtick.color": TINTA_2, "ytick.color": TINTA_2, "axes.spines.top": False,
     "axes.spines.right": False, "axes.grid": True, "grid.color": GARIS, "grid.linewidth": 0.6,
     "axes.axisbelow": True, "legend.frameon": False, "savefig.dpi": 300, "savefig.bbox": "tight",
 })
+
+METRIK_WAKTU = [
+    ("waktu_keygen_total_ms", "Waktu pembangkitan kunci"),
+    ("waktu_tanda_tangan_ms", "Waktu penandatanganan (ECDSA + PQC)"),
+    ("waktu_cek_ttd_ms", "Waktu verifikasi (ECDSA + PQC)"),
+    ("waktu_penandatanganan_total_ms", "Waktu proses penandatanganan keseluruhan"),
+    ("waktu_verifikasi_total_ms", "Waktu proses verifikasi keseluruhan"),
+]
+METRIK_KOMPONEN = [
+    ("waktu_keygen_ecdsa_ms", "waktu_keygen_pqc_ms", "Pembangkitan kunci"),
+    ("waktu_ttd_ecdsa_ms", "waktu_ttd_pqc_ms", "Penandatanganan"),
+    ("waktu_verifikasi_ecdsa_ms", "waktu_verifikasi_pqc_ms", "Verifikasi"),
+]
+METRIK_UKURAN = [
+    ("kunci_ecdsa_publik_byte", "Kunci publik ECDSA"),
+    ("kunci_ecdsa_privat_byte", "Kunci privat ECDSA"),
+    ("kunci_pqc_publik_byte", "Kunci publik PQC"),
+    ("kunci_pqc_privat_byte", "Kunci privat PQC"),
+    ("sig_ecdsa_byte", "Tanda tangan ECDSA"),
+    ("sig_pqc_byte", "Tanda tangan PQC"),
+    ("paket_byte", "Paket tanda tangan (biner)"),
+    ("pertambahan_file_byte", "Pertambahan ukuran file"),
+]
 
 
 # ---------------------------------------------------------------- bantuan
@@ -61,28 +108,36 @@ def angka(x, des=3):
 
 
 def format_sumbu(ax, sumbu="y"):
-    """Angka pada sumbu memakai format Indonesia (koma desimal, titik ribuan)."""
-    fmt = FuncFormatter(lambda v, _: angka(v, 0) if float(v).is_integer() else angka(v, 1))
-    (ax.yaxis if sumbu == "y" else ax.xaxis).set_major_formatter(fmt)
+    """Angka sumbu memakai format Indonesia (koma desimal, titik ribuan)."""
+    def f(v, _):
+        if v <= 0:
+            return "0"
+        return angka(v, 0) if v >= 1 and float(v).is_integer() else angka(v, 3 if v < 0.1 else 1)
+    poros = ax.yaxis if sumbu == "y" else ax.xaxis
+    poros.set_major_formatter(FuncFormatter(f))
+    poros.set_minor_formatter(NullFormatter())   # tanpa label "3x10^1" pada skala log
 
 
-def simpan(fig, nama):
-    for ax in fig.axes:
-        format_sumbu(ax, "y")
-    fig.savefig(KELUAR / nama)
-    plt.close(fig)
+# Kode K1-K17 mengikuti urutan entri di kombinasi.py, yang sama dengan urutan Tabel 3.11.
+# Jika urutan kombinasi.py diubah, periksa kembali kesesuaiannya dengan Tabel 3.11.
+KODE_K = {kode: f"K{i}" for i, kode in enumerate(KOMBINASI, 1)}
+
+
+def label_pendek(kode):
+    """'ECDSA-P256+SLH-DSA-SHA2-128f' -> 'K6 SLH-DSA-SHA2-128f' (ECDSA sama di semua kombinasi)."""
+    return f"{KODE_K[kode]} " + KOMBINASI[kode]["label"].split(" + ", 1)[-1]
 
 
 def baca(path):
     if not Path(path).exists():
-        raise SystemExit(f"File {path} tidak ditemukan. Jalankan dulu script pengujiannya.")
+        return None
     with open(path, encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
-def tulis(nama, kolom, baris):
-    """Simpan tabel sebagai CSV (untuk script) dan XLSX (untuk dibuka di Excel / disalin ke Word)."""
-    with open(KELUAR / nama, "w", newline="", encoding="utf-8-sig") as f:
+def tulis(keluar, nama, kolom, baris):
+    """Simpan tabel sebagai CSV (';') dan XLSX dengan nama yang sama."""
+    with open(keluar / f"{nama}.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(kolom)
         w.writerows(baris)
@@ -94,7 +149,7 @@ def tulis(nama, kolom, baris):
         return
     wb = Workbook()
     ws = wb.active
-    ws.title = Path(nama).stem[:31]
+    ws.title = nama[:31]
     ws.append(kolom)
     for b in baris:
         ws.append([str(x) for x in b])
@@ -105,241 +160,306 @@ def tulis(nama, kolom, baris):
         ws.column_dimensions[kol[0].column_letter].width = min(lebar + 2, 60)
         for s in kol:
             s.alignment = Alignment(vertical="top")
-    wb.save(KELUAR / Path(nama).with_suffix(".xlsx").name)
+    ws.freeze_panes = "A2"
+    wb.save(keluar / f"{nama}.xlsx")
 
 
 def ringkas(nilai):
-    return (st.mean(nilai), st.stdev(nilai) if len(nilai) > 1 else 0.0, len(nilai))
+    """(rata-rata, SD sampel pembagi N-1, N) - sesuai Persamaan 2.1 dan 2.2."""
+    if not nilai:
+        return None
+    return (st.fmean(nilai), st.stdev(nilai) if len(nilai) > 1 else 0.0, len(nilai))
 
 
-def label_batang(ax, batang, teks, ukuran=8, sd=None):
-    """Label nilai di atas batang; jika ada error bar, label diletakkan di atas ujung error bar."""
-    sd = sd or [0] * len(teks)
-    for b, t, e in zip(batang, teks, sd):
-        ax.annotate(t, (b.get_x() + b.get_width() / 2, b.get_height() + e), xytext=(0, 3),
-                    textcoords="offset points", ha="center", va="bottom", fontsize=ukuran, color=TINTA)
+def ke_float(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
 
 
-def batang_kelompok(ax, data, metrik, satuan, des=3, sd=True):
-    """Batang berkelompok: sumbu x = kategori, warna = kombinasi."""
-    x = np.arange(len(KATEGORI))
-    lebar = 0.26
-    for i, k in enumerate(KOMBINASI):
-        rata = [data[(k, kat)][metrik][0] for kat in KATEGORI]
-        simp = [data[(k, kat)][metrik][1] for kat in KATEGORI] if sd else None
-        b = ax.bar(x + (i - 1) * lebar, rata, lebar * 0.92, color=WARNA[k], label=LABEL[k],
-                   yerr=simp, error_kw={"elinewidth": 0.8, "capsize": 2, "ecolor": TINTA_2})
-        label_batang(ax, b, [angka(v, des) for v in rata], 7, simp)
-    ax.set_xticks(x, [f"Kategori {k}" for k in KATEGORI])
-    ax.set_ylabel(satuan)
-    ax.legend(loc="upper left", ncol=3, fontsize=8)
-    ax.margins(y=0.18)
+def simpan(fig, keluar, nama):
+    fig.savefig(keluar / nama)
+    plt.close(fig)
+    print(f"  {nama}")
 
 
 # ---------------------------------------------------------------- fungsional
-def rekap_fungsional():
-    data = baca("hasil_uji_fungsional.csv")
+def rekap_fungsional(keluar):
+    data = baca(FILE_FUNGSIONAL)
+    if data is None:
+        print(f"Fungsional: {FILE_FUNGSIONAL} belum ada, dilewati (jalankan uji_fungsional.py).")
+        return
+    if not data:
+        print(f"Fungsional: {FILE_FUNGSIONAL} kosong, dilewati.")
+        return
+
     per_skenario = defaultdict(lambda: [0, 0])
     per_jenis = defaultdict(lambda: [0, 0])
-    alasan = {}
     hash_sama = defaultdict(lambda: [0, 0])
+    alasan = {}
     for r in data:
         ok = r["sesuai"] == "Ya"
         for kum, kunci in ((per_skenario, (r["kombinasi"], r["skenario"])),
-                           (per_jenis, (r["skenario"], r["jenis"], r["kombinasi"]))):
+                           (per_jenis, (r["skenario"], r["jenis"]))):
             kum[kunci][0] += ok
             kum[kunci][1] += 1
-        alasan[(r["skenario"], r["jenis"])] = r["alasan"]
+        alasan.setdefault((r["skenario"], r["jenis"]), r.get("alasan", ""))
         if r["skenario"] == "Normal":
-            hash_sama[r["kombinasi"]][0] += r["hash_tetap_sama"] in ("True", "true", "1")
+            hash_sama[r["kombinasi"]][0] += str(r["hash_tetap_sama"]).lower() in ("true", "1", "ya")
             hash_sama[r["kombinasi"]][1] += 1
 
-    skenario = ["Normal", "Manipulasi citra", "Manipulasi tanda tangan"]
-    baris = []
-    for s in skenario:
-        b = [s]
-        for k in KOMBINASI:
-            ok, n = per_skenario[(k, s)]
-            b.append(f"{ok}/{n} ({angka(100 * ok / n, 1)}%)" if n else "-")
-        baris.append(b)
-    baris.append(["Hash tetap sama (skenario normal)"] +
-                 [f"{hash_sama[k][0]}/{hash_sama[k][1]}" for k in KOMBINASI])
-    tulis("tabel_fungsional_skenario.csv", ["Skenario"] + [LABEL[k] for k in KOMBINASI], baris)
+    def sel(ok, n):
+        return f"{ok}/{n} ({angka(100 * ok / n, 1)}%)" if n else "-"
 
-    jenis_urut = list(dict.fromkeys((r["skenario"], r["jenis"]) for r in data))
+    # baris = kombinasi (17 kombinasi terlalu lebar bila dijadikan kolom)
+    skenario = ["Normal", "Manipulasi citra", "Manipulasi tanda tangan"]
+    ada = [k for k in KOMBINASI if any(r["kombinasi"] == k for r in data)]
     baris = []
-    for s, j in jenis_urut:
-        b = [s, j]
-        for k in KOMBINASI:
-            ok, n = per_jenis[(s, j, k)]
-            b.append(f"{ok}/{n}")
-        b.append(alasan[(s, j)])
-        baris.append(b)
-    tulis("tabel_fungsional_jenis.csv",
-          ["Skenario", "Jenis"] + [LABEL[k] for k in KOMBINASI] + ["Alasan yang ditampilkan"], baris)
-    total_ok = sum(1 for r in data if r["sesuai"] == "Ya")
-    print(f"Fungsional: {total_ok}/{len(data)} kasus sesuai harapan")
+    for k in ada:
+        baris.append([label_pendek(k)] + [sel(*per_skenario[(k, s)]) for s in skenario]
+                     + [f"{hash_sama[k][0]}/{hash_sama[k][1]}"])
+    tulis(keluar, "tabel_fungsional_skenario",
+          ["Kode dan kombinasi (ECDSA P-256 +)"] + skenario + ["Hash berkas tetap sama (normal)"], baris)
+
+    baris = [[s, j, sel(*per_jenis[(s, j)]), alasan[(s, j)]]
+             for s, j in dict.fromkeys((r["skenario"], r["jenis"]) for r in data)]
+    tulis(keluar, "tabel_fungsional_jenis",
+          ["Skenario", "Jenis", f"Sesuai harapan ({len(ada)} kombinasi)", "Alasan yang ditampilkan"], baris)
+
+    total_ok = sum(r["sesuai"] == "Ya" for r in data)
+    print(f"Fungsional: {total_ok}/{len(data)} kasus sesuai harapan, {len(ada)} kombinasi")
+    lain = sorted({r["kombinasi"] for r in data} - set(KOMBINASI))
+    if lain:
+        print(f"  PERINGATAN: kombinasi di data tetapi tidak ada di kombinasi.py: {', '.join(lain)}")
 
 
 # ---------------------------------------------------------------- kinerja
-METRIK_WAKTU = [("waktu_keygen_ms", "Waktu pembangkitan kunci"),
-                ("waktu_ttd_saja_ms", "Waktu tanda tangan (ECDSA + PQC)"),
-                ("waktu_hash_ms", "Waktu hash"),
-                ("waktu_simpan_ms", "Waktu simpan PNG"),
-                ("waktu_penandatanganan_ms", "Waktu penandatanganan total"),
-                ("waktu_verifikasi_ms", "Waktu verifikasi")]
-METRIK_MEMORI = [("memori_puncak_ttd_kb", "Memori puncak penandatanganan"),
-                 ("memori_puncak_verifikasi_kb", "Memori puncak verifikasi")]
+def muat_kinerja(folder):
+    path = folder / NAMA_PER_CITRA
+    data = baca(path)
+    if not data:
+        sys.exit(f"{path} belum ada atau kosong. Jalankan dulu: python uji_kinerja.py "
+                 f"(atau 'python uji_kinerja.py olah' bila data mentah sudah lengkap).")
+    wajib = {"kode", "kategori", "citra", "n_tidak_valid", "file_asli_byte"} | \
+            {m for m, _ in METRIK_WAKTU + METRIK_UKURAN}
+    kurang = wajib - set(data[0])
+    if kurang:
+        sys.exit(f"Kolom berikut tidak ada di {path}: {', '.join(sorted(kurang))}. "
+                 f"Pastikan uji_kinerja.py versi terbaru yang dipakai.")
+    for r in data:
+        for k, v in list(r.items()):
+            if k not in ("kode", "label", "algoritma", "kurva_ecdsa", "pqc", "citra", "kategori", "mode"):
+                r[k] = ke_float(v)
+
+    tidak_valid = [r for r in data if r["n_tidak_valid"]]
+    if tidak_valid:
+        print(f"  PERINGATAN: {len(tidak_valid)} pasangan kombinasi-citra punya pengukuran TIDAK VALID. "
+              f"Periksa sheet status di hasil_olahan.xlsx sebelum memakai angkanya.")
+    return data
 
 
-def rekap_kinerja():
-    data = baca("hasil_uji_kinerja.csv")
-    kolom = set(data[0].keys())
-    semua_metrik = [m for m, _ in METRIK_WAKTU + METRIK_MEMORI if m in kolom]
+def kelompokkan(data):
+    """{(kode, kategori|'Semua'): {metrik: (rata, sd, n)}} dari median per citra."""
+    semua_metrik = [m for m, _ in METRIK_WAKTU + METRIK_UKURAN] + \
+                   [m for a, b, _ in METRIK_KOMPONEN for m in (a, b)] + \
+                   ["waktu_hash_ms", "waktu_simpan_ms", "waktu_baca_hash_ms",
+                    "waktu_ttd_ecdsa_ms", "waktu_ttd_pqc_ms", "pertambahan_file_persen"]
     grup = defaultdict(lambda: defaultdict(list))
     for r in data:
         for kat in (r["kategori"], "Semua"):
             for m in semua_metrik:
-                if r[m] != "":
-                    grup[(r["kombinasi"], kat)][m].append(float(r[m]))
-    hasil = {g: {m: ringkas(v) for m, v in ms.items()} for g, ms in grup.items()}
+                if r.get(m) is not None:
+                    grup[(r["kode"], kat)][m].append(r[m])
+    return {g: {m: ringkas(v) for m, v in ms.items()} for g, ms in grup.items()}
 
-    # tabel waktu
+
+def rekap_kinerja(folder, keluar):
+    data = muat_kinerja(folder)
+    hasil = kelompokkan(data)
+    ada = [k for k in KOMBINASI if (k, "Semua") in hasil]
+    belum = [k for k in KOMBINASI if k not in ada]
+    if belum:
+        print(f"  Catatan: kombinasi yang belum ada datanya: {', '.join(belum)}")
+
+    def rs(k, kat, m, des=3):
+        v = hasil.get((k, kat), {}).get(m)
+        return f"{angka(v[0], des)} ± {angka(v[1], des)}" if v else "-"
+
+    # tabel waktu: baris = kombinasi x kategori, kolom = metrik
     baris = []
-    for m, nama in METRIK_WAKTU:
-        if m not in kolom:
-            continue
+    for k in ada:
         for kat in KATEGORI + ["Semua"]:
-            baris.append([nama, kat] + [f"{angka(hasil[(k, kat)][m][0])} ± {angka(hasil[(k, kat)][m][1])}"
-                                        for k in KOMBINASI])
-    tulis("tabel_waktu.csv", ["Metrik (ms)", "Kategori"] + [LABEL[k] for k in KOMBINASI], baris)
+            if (k, kat) in hasil:
+                n = hasil[(k, kat)]["waktu_tanda_tangan_ms"][2]
+                baris.append([label_pendek(k), kat, n] + [rs(k, kat, m) for m, _ in METRIK_WAKTU])
+    tulis(keluar, "tabel_waktu", ["Kode dan kombinasi (ECDSA P-256 +)", "Kategori", "N citra"]
+          + [f"{nama} (ms)" for _, nama in METRIK_WAKTU], baris)
 
-    # tabel memori
+    # tabel komponen: ECDSA vs PQC (semua citra)
     baris = []
-    for m, nama in METRIK_MEMORI:
-        if m not in kolom:
-            continue
-        for kat in KATEGORI + ["Semua"]:
-            baris.append([nama, kat] + [f"{angka(hasil[(k, kat)][m][0], 1)} ± {angka(hasil[(k, kat)][m][1], 1)}"
-                                        for k in KOMBINASI])
-    tulis("tabel_memori.csv", ["Metrik (KB)", "Kategori"] + [LABEL[k] for k in KOMBINASI], baris)
-
-    # tabel ukuran (byte)
-    ukuran = [("kunci_ecdsa_publik_byte", "Kunci publik ECDSA"), ("kunci_ecdsa_privat_byte", "Kunci privat ECDSA"),
-              ("kunci_pqc_publik_byte", "Kunci publik PQC"), ("kunci_pqc_privat_byte", "Kunci privat PQC"),
-              ("sig_ecdsa_byte", "Tanda tangan ECDSA"), ("sig_pqc_byte", "Tanda tangan PQC"),
-              ("paket_byte", "Paket tanda tangan (Base64)"), ("pertambahan_file_byte", "Pertambahan ukuran file")]
-    nilai_ukuran = {}
-    baris = []
-    for m, nama in ukuran:
-        if m not in kolom:
-            continue
-        b = [nama]
-        for k in KOMBINASI:
-            v = [float(r[m]) for r in data if r["kombinasi"] == k and r[m] != ""]
-            mn, mk, rt = min(v), max(v), st.mean(v)
-            nilai_ukuran[(k, m)] = (rt, mn, mk)
-            b.append(angka(rt, 0) if mn == mk else f"{angka(rt, 1)} (min {angka(mn, 0)}, maks {angka(mk, 0)})")
+    for k in ada:
+        b = [label_pendek(k)]
+        for m_e, m_p, _ in METRIK_KOMPONEN:
+            b += [rs(k, "Semua", m_e), rs(k, "Semua", m_p)]
         baris.append(b)
-    tulis("tabel_ukuran.csv", ["Ukuran (byte)"] + [LABEL[k] for k in KOMBINASI], baris)
+    kolom = ["Kode dan kombinasi (ECDSA P-256 +)"]
+    for _, _, nama in METRIK_KOMPONEN:
+        kolom += [f"{nama} ECDSA (ms)", f"{nama} PQC (ms)"]
+    tulis(keluar, "tabel_waktu_komponen", kolom, baris)
 
-    buat_grafik(data, hasil, nilai_ukuran, kolom)
-    print(f"Kinerja: {len(data)} baris pengukuran direkap")
+    # tabel ukuran (byte): ukuran kunci/paket tetap, tanda tangan ECDSA dan Falcon bisa bervariasi
+    baris = []
+    for k in ada:
+        b = [label_pendek(k)]
+        for m, _ in METRIK_UKURAN:
+            v = [r[m] for r in data if r["kode"] == k and r[m] is not None]
+            if not v:
+                b.append("-")
+            elif min(v) == max(v):
+                b.append(angka(v[0], 0))
+            else:
+                b.append(f"{angka(st.fmean(v), 1)} ({angka(min(v), 0)}–{angka(max(v), 0)})")
+        b.append(rs(k, "Semua", "pertambahan_file_persen", 2))
+        baris.append(b)
+    tulis(keluar, "tabel_ukuran", ["Kode dan kombinasi (ECDSA P-256 +)"]
+          + [f"{nama} (byte)" for _, nama in METRIK_UKURAN] + ["Pertambahan ukuran file (%)"], baris)
+
+    buat_grafik(data, hasil, ada, keluar)
+    print(f"Kinerja: {len(data)} baris per citra dari {len(ada)} kombinasi direkap")
 
 
 # ---------------------------------------------------------------- grafik
-def buat_grafik(data, hasil, ukuran, kolom):
-    # 1. waktu tanda tangan murni
-    fig, ax = plt.subplots(figsize=(7.5, 4))
-    batang_kelompok(ax, hasil, "waktu_ttd_saja_ms", "Waktu tanda tangan (ms)")
-    simpan(fig, "grafik_1_waktu_tanda_tangan.png")
+def batang_per_kategori(ax, hasil, ada, metrik, satuan):
+    """Sumbu x = kombinasi, 3 batang per kombinasi (warna = kategori), sumbu y logaritmik.
+    Skala log dipakai karena SLH-DSA varian s bisa ribuan kali lebih lambat dari ML-DSA."""
+    x = np.arange(len(ada))
+    lebar = 0.27
+    for i, kat in enumerate(KATEGORI):
+        rata = [hasil.get((k, kat), {}).get(metrik, (np.nan, 0, 0))[0] for k in ada]
+        sd = [hasil.get((k, kat), {}).get(metrik, (0, 0, 0))[1] for k in ada]
+        # error bar bawah dipotong agar tidak menembus nol di skala log
+        bawah = [min(s, r * 0.999) if r == r else 0 for r, s in zip(rata, sd)]
+        ax.bar(x + (i - 1) * lebar, rata, lebar - 0.03, color=WARNA_KAT[kat], label=f"Kategori {kat}",
+               yerr=[bawah, sd], error_kw={"elinewidth": 0.6, "capsize": 1.5, "ecolor": TINTA_2})
+    ax.set_yscale("log")
+    ax.set_xticks(x, [label_pendek(k) for k in ada], rotation=55, ha="right", fontsize=7.5)
+    ax.set_ylabel(f"{satuan} (ms, skala log)")
+    ax.legend(loc="upper left", ncol=3, fontsize=8)
+    format_sumbu(ax, "y")
 
-    # 2. waktu verifikasi
-    fig, ax = plt.subplots(figsize=(7.5, 4))
-    batang_kelompok(ax, hasil, "waktu_verifikasi_ms", "Waktu verifikasi (ms)")
-    simpan(fig, "grafik_2_waktu_verifikasi.png")
 
-    # 3. komponen waktu penandatanganan (bertumpuk): hash + tanda tangan + simpan PNG
-    komponen = [("waktu_hash_ms", "Hash piksel", "#c3c2b7"),
-                ("waktu_ttd_saja_ms", "Tanda tangan ECDSA + PQC", "#33415c"),
-                ("waktu_simpan_ms", "Simpan PNG + metadata", "#8a94a8")]
-    fig, ax = plt.subplots(figsize=(9, 4.4))
-    posisi, label_x = [], []
-    for g, kat in enumerate(KATEGORI):
-        for i, k in enumerate(KOMBINASI):
-            posisi.append(g * 3.6 + i)
-            label_x.append(LABEL[k].replace("ECDSA + ", "").replace("-128f", "").replace("-44", "").replace("-512", ""))
-    bawah = np.zeros(len(posisi))
-    for m, nama, warna in komponen:
-        v = np.array([hasil[(k, kat)][m][0] for kat in KATEGORI for k in KOMBINASI])
-        ax.bar(posisi, v, 0.82, bottom=bawah, color=warna, label=nama, edgecolor="white", linewidth=1)
-        bawah += v
-    for p, tot in zip(posisi, bawah):
-        ax.annotate(angka(tot, 1), (p, tot), xytext=(0, 3), textcoords="offset points",
-                    ha="center", fontsize=7, color=TINTA)
-    ax.set_xticks(posisi, label_x, fontsize=7.5)
-    for g, kat in enumerate(KATEGORI):
-        ax.text(g * 3.6 + 1, -0.13, f"Kategori {kat}", transform=ax.get_xaxis_transform(),
-                ha="center", fontsize=9, color=TINTA)
-    ax.set_ylabel("Waktu penandatanganan (ms)")
-    ax.legend(loc="upper left", fontsize=8)
-    ax.margins(y=0.12)
-    simpan(fig, "grafik_3_komponen_penandatanganan.png")
+def buat_grafik(data, hasil, ada, keluar):
+    lebar_fig = max(7.5, 0.5 * len(ada) + 1.5)
+
+    # 1 & 2. waktu tanda tangan dan waktu verifikasi (inti kriptografi saja)
+    for nama, metrik, judul in (("grafik_1_waktu_penandatanganan.png", "waktu_tanda_tangan_ms", "Waktu penandatanganan"),
+                                ("grafik_2_waktu_verifikasi.png", "waktu_cek_ttd_ms", "Waktu verifikasi")):
+        fig, ax = plt.subplots(figsize=(lebar_fig, 4.2))
+        batang_per_kategori(ax, hasil, ada, metrik, judul)
+        simpan(fig, keluar, nama)
+
+    # 3. porsi komponen proses penandatanganan (100%), total ditulis di ujung batang
+    komponen = [("waktu_hash_ms", "Hash berkas", BIRU),
+                ("waktu_ttd_ecdsa_ms", "Penandatanganan ECDSA", ORANYE),
+                ("waktu_ttd_pqc_ms", "Penandatanganan PQC", TOSKA),
+                ("waktu_simpan_ms", "Sisipkan paket APP15", KUNING)]
+    fig, ax = plt.subplots(figsize=(7.5, 0.32 * len(ada) + 1.4))
+    y = np.arange(len(ada))[::-1]
+    nilai = np.array([[hasil[(k, "Semua")][m][0] for m, _, _ in komponen] for k in ada])
+    total = nilai.sum(axis=1)
+    porsi = nilai / total[:, None] * 100
+    kiri = np.zeros(len(ada))
+    for j, (_, label, warna) in enumerate(komponen):
+        ax.barh(y, porsi[:, j], 0.7, left=kiri, color=warna, label=label, edgecolor="white", linewidth=1)
+        kiri += porsi[:, j]
+    for yy, t in zip(y, total):
+        ax.annotate(f"{angka(t, 2)} ms", (100, yy), xytext=(4, 0), textcoords="offset points",
+                    va="center", fontsize=7, color=TINTA)
+    ax.set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Porsi dari waktu proses penandatanganan (%) — angka di kanan: rata-rata total")
+    ax.grid(axis="y", visible=False)
+    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4, fontsize=7.5)
+    simpan(fig, keluar, "grafik_3_komponen_penandatanganan.png")
 
     # 4. waktu pembangkitan kunci (semua citra)
-    fig, ax = plt.subplots(figsize=(6, 3.6))
-    rata = [hasil[(k, "Semua")]["waktu_keygen_ms"][0] for k in KOMBINASI]
-    sd = [hasil[(k, "Semua")]["waktu_keygen_ms"][1] for k in KOMBINASI]
-    b = ax.bar([LABEL[k] for k in KOMBINASI], rata, 0.55, color=[WARNA[k] for k in KOMBINASI],
-               yerr=sd, error_kw={"elinewidth": 0.8, "capsize": 3, "ecolor": TINTA_2})
-    label_batang(ax, b, [angka(v) for v in rata], sd=sd)
-    ax.set_ylabel("Waktu pembangkitan kunci (ms)")
-    ax.margins(y=0.18)
-    simpan(fig, "grafik_4_waktu_keygen.png")
-
-    # 5. ukuran tanda tangan PQC dan pertambahan ukuran file
-    fig, axs = plt.subplots(1, 2, figsize=(9, 3.8))
-    for ax, (m, judul) in zip(axs, [("sig_pqc_byte", "Ukuran tanda tangan PQC (byte)"),
-                                    ("pertambahan_file_byte", "Pertambahan ukuran file (byte)")]):
-        v = [ukuran[(k, m)][0] for k in KOMBINASI]
-        b = ax.bar([LABEL[k].replace("ECDSA + ", "") for k in KOMBINASI], v, 0.55,
-                   color=[WARNA[k] for k in KOMBINASI])
-        label_batang(ax, b, [angka(x, 0) for x in v])
-        ax.set_ylabel(judul)
-        ax.margins(y=0.15)
-    fig.tight_layout()
-    simpan(fig, "grafik_5_ukuran.png")
-
-    # 6. memori puncak
-    if "memori_puncak_ttd_kb" in kolom:
-        fig, axs = plt.subplots(1, 2, figsize=(10, 3.9), sharey=True)
-        for ax, (m, judul) in zip(axs, METRIK_MEMORI):
-            batang_kelompok(ax, hasil, m, "Memori puncak (KB)", des=0, sd=False)
-            ax.set_title(judul, fontsize=10, color=TINTA)
-            ax.legend(loc="upper left", fontsize=7, ncol=1)
-        fig.tight_layout()
-        simpan(fig, "grafik_6_memori.png")
-
-    # 7. waktu verifikasi terhadap jumlah piksel (rata-rata per citra)
-    per_citra = defaultdict(list)
-    piksel = {}
-    for r in data:
-        per_citra[(r["kombinasi"], r["citra"])].append(float(r["waktu_verifikasi_ms"]))
-        piksel[r["citra"]] = int(r["piksel"])
-    fig, ax = plt.subplots(figsize=(7.5, 4.2))
-    for k in KOMBINASI:
-        xs = [piksel[c] / 1e6 for (kk, c) in per_citra if kk == k]
-        ys = [st.mean(v) for (kk, c), v in per_citra.items() if kk == k]
-        ax.scatter(xs, ys, s=22, color=WARNA[k], label=LABEL[k], edgecolor="white", linewidth=0.6, alpha=0.9)
-    ax.set_xlabel("Jumlah piksel citra (juta piksel)")
-    ax.set_ylabel("Rata-rata waktu verifikasi (ms)")
-    ax.legend(loc="upper left", fontsize=8)
+    fig, ax = plt.subplots(figsize=(7.5, 0.32 * len(ada) + 1.2))
+    rata = [hasil[(k, "Semua")]["waktu_keygen_total_ms"][0] for k in ada]
+    sd = [hasil[(k, "Semua")]["waktu_keygen_total_ms"][1] for k in ada]
+    ax.barh(y, rata, 0.6, color=BIRU,
+            xerr=[[min(s, r * 0.999) for r, s in zip(rata, sd)], sd],
+            error_kw={"elinewidth": 0.6, "capsize": 1.5, "ecolor": TINTA_2})
+    ax.set_xscale("log")
+    ax.set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
+    ax.set_xlabel("Waktu pembangkitan kunci (ms, skala log)")
+    ax.grid(axis="y", visible=False)
     format_sumbu(ax, "x")
-    simpan(fig, "grafik_7_verifikasi_vs_piksel.png")
+    simpan(fig, keluar, "grafik_4_waktu_keygen.png")
+
+    # 5. ukuran tanda tangan PQC dan pertambahan ukuran file (dua grafik, satu sumbu masing-masing)
+    fig, axs = plt.subplots(1, 2, figsize=(9, 0.32 * len(ada) + 1.4), sharey=True)
+    for ax, (m, judul) in zip(axs, [("sig_pqc_byte", "Tanda tangan PQC (byte, skala log)"),
+                                    ("pertambahan_file_byte", "Pertambahan ukuran file (byte, skala log)")]):
+        v = [hasil[(k, "Semua")][m][0] for k in ada]
+        ax.barh(y, v, 0.6, color=BIRU)
+        for yy, vv in zip(y, v):
+            ax.annotate(angka(vv, 0), (vv, yy), xytext=(3, 0), textcoords="offset points",
+                        va="center", fontsize=6.5, color=TINTA)
+        ax.set_xscale("log")
+        ax.set_xlabel(judul)
+        ax.grid(axis="y", visible=False)
+        ax.margins(x=0.25)
+        format_sumbu(ax, "x")
+    axs[0].set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
+    fig.tight_layout()
+    simpan(fig, keluar, "grafik_5_ukuran.png")
+
+    # 6. komponen klasik vs pasca-kuantum (tanda tangan dan verifikasi, semua citra)
+    fig, axs = plt.subplots(1, 2, figsize=(9, 0.32 * len(ada) + 1.4), sharey=True)
+    for ax, (m_e, m_p, judul) in zip(axs, METRIK_KOMPONEN[1:]):
+        for dy, m, label, warna in ((0.2, m_e, "ECDSA P-256", BIRU), (-0.2, m_p, "Pasca-kuantum", ORANYE)):
+            ax.barh(y + dy, [hasil[(k, "Semua")][m][0] for k in ada], 0.38, color=warna, label=label)
+        ax.set_xscale("log")
+        ax.set_xlabel(f"Waktu {judul.lower()} (ms, skala log)")
+        ax.grid(axis="y", visible=False)
+        format_sumbu(ax, "x")
+    axs[0].set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
+    axs[0].legend(loc="lower center", bbox_to_anchor=(1.0, 1.0), ncol=2, fontsize=8)
+    fig.tight_layout()
+    simpan(fig, keluar, "grafik_6_ecdsa_vs_pqc.png")
+
+    # 7. pengaruh ukuran berkas: hash dihitung atas seluruh byte berkas, jadi sumbu x = ukuran berkas.
+    #    Satu titik = 1 citra x 1 kombinasi (median 10 pengulangan); warna = kategori resolusi.
+    fig, axs = plt.subplots(1, 2, figsize=(9, 3.8))
+    for ax, (m, judul) in zip(axs, [("waktu_hash_ms", "Waktu hash saat penandatanganan (ms)"),
+                                    ("waktu_baca_hash_ms", "Waktu baca paket + hash ulang (ms)")]):
+        for kat in KATEGORI:
+            titik = [(r["file_asli_byte"] / 1024, r[m]) for r in data
+                     if r["kategori"] == kat and r.get(m) is not None and r["file_asli_byte"]]
+            if titik:
+                xs, ys = zip(*titik)
+                ax.scatter(xs, ys, s=12, color=WARNA_KAT[kat], label=f"Kategori {kat}",
+                           edgecolor="white", linewidth=0.4, alpha=0.85)
+        ax.set_xlabel("Ukuran berkas asli (KB)")
+        ax.set_ylabel(judul)
+        format_sumbu(ax, "x")
+        format_sumbu(ax, "y")
+    axs[0].legend(loc="upper left", fontsize=7.5)
+    fig.tight_layout()
+    simpan(fig, keluar, "grafik_7_pengaruh_ukuran_berkas.png")
 
 
+# ---------------------------------------------------------------- titik masuk
 if __name__ == "__main__":
-    KELUAR.mkdir(exist_ok=True)
-    rekap_fungsional()
-    rekap_kinerja()
-    print(f"Selesai. Tabel dan grafik tersimpan di folder {KELUAR}/")
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("hasil")
+    if not folder.is_dir():
+        sys.exit(f"Folder {folder}/ tidak ditemukan. Jalankan dulu uji_kinerja.py.")
+    keluar = folder / "rekap"
+    keluar.mkdir(exist_ok=True)
+    try:
+        rekap_fungsional(keluar)
+        rekap_kinerja(folder, keluar)
+    except KeyboardInterrupt:
+        sys.exit("\nDihentikan.")
+    print(f"Selesai. Tabel dan grafik tersimpan di folder {keluar}/")

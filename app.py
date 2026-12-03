@@ -2,18 +2,21 @@
 
 Rancangan mengikuti Bab III (subbab 3.6):
   /                -> diarahkan ke /sign (tanpa dashboard)
-  /sign            -> Sign Image                 (UC-01)
+  /sign            -> Sign Image                 (F-01, Tabel 3.14)
   /unduh/<id>      -> unduh citra JPEG bertanda tangan
   /gambar/<id>     -> pratinjau citra bertanda tangan / citra uji
   /asli/<id>       -> pratinjau citra asli sebelum ditandatangani (sisi pengirim)
-  /verifikasi      -> Status and Verification    (UC-02), alur pengirim -> penerima
-  /eksternal       -> External File Verification (UC-03)
-  /kinerja         -> Performance Comparison     (UC-04)
+  /verifikasi      -> Status and Verification    (F-02), alur pengirim -> penerima
+  /eksternal       -> External File Verification (F-03)
+  /kinerja         -> Performance Comparison     (F-04)
   /reset           -> menghapus data sesi
 
 Citra tetap berformat JPEG: paket tanda tangan biner (enam data) disisipkan ke metadata JPEG
 (segmen APP15) tanpa mengompres ulang gambar. Hash dihitung dari seluruh byte berkas di luar
 segmen paket, sehingga perubahan satu byte pun terdeteksi (lihat core/citra.py).
+
+Sesuai Tabel 3.15, file ini HANYA memanggil core/proses.py. Seluruh pekerjaan kriptografi dan
+pengolahan citra (termasuk membuat pratinjau dan citra uji) dikerjakan di modul inti.
 
 Antarmuka menggunakan Bahasa Inggris (KNF-02). Status dan alasan dari core (Bahasa
 Indonesia) diterjemahkan di file ini sebelum ditampilkan. Script pengujian tetap memakai
@@ -34,12 +37,11 @@ import statistics
 import time
 from pathlib import Path
 
-from cryptography.hazmat.primitives import serialization
 from flask import Flask, abort, redirect, render_template, request, send_file, session, url_for
-from PIL import Image
 
-from core import citra, hybrid, manipulasi, proses
-from core.kombinasi import KOMBINASI
+from core import proses
+
+KOMBINASI = proses.KOMBINASI   # daftar 17 kombinasi, diambil lewat proses.py
 
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(16)
@@ -141,7 +143,7 @@ def kunci_untuk(s, kombinasi):
 
 
 def kunci_publik_sesi(s):
-    return {k: hybrid.kunci_publik_dari(v) for k, v in s["kunci"].items()}
+    return proses.kunci_publik(s["kunci"])
 
 
 def status_dari(hasil):
@@ -153,27 +155,6 @@ def status_dari(hasil):
 def cocok(hasil, nama):
     """Hasil pemeriksaan satu tanda tangan: True / False / None (tidak diperiksa)."""
     return hasil.get(f"{nama}_cocok", hasil.get(nama))
-
-
-def _ukuran(obj):
-    if isinstance(obj, (bytes, bytearray)):
-        return len(obj)
-    if hasattr(obj, "private_numbers"):
-        return (obj.curve.key_size + 7) // 8
-    if hasattr(obj, "public_bytes"):
-        return len(obj.public_bytes(serialization.Encoding.X962,
-                                    serialization.PublicFormat.UncompressedPoint))
-    return None
-
-
-def ukuran_kunci(kunci):
-    ambil = kunci.get if isinstance(kunci, dict) else (lambda n: getattr(kunci, n, None))
-    return {
-        "ecdsa_publik": _ukuran(ambil("ecdsa_publik") or ambil("ecdsa_publik_bytes")),
-        "ecdsa_privat": _ukuran(ambil("ecdsa_privat")),
-        "pqc_publik": _ukuran(ambil("pqc_publik")),
-        "pqc_privat": _ukuran(ambil("pqc_privat")),
-    }
 
 
 def ringkas_verifikasi(hasil):
@@ -192,19 +173,6 @@ def ringkas_verifikasi(hasil):
         "hash_tersimpan": hasil.get("hash_tersimpan"),
         "waktu_ms": hasil.get("waktu_verifikasi_ms", 0.0),
     }
-
-
-def gambar_pratinjau(data, sisi=520):
-    """Gambar kecil untuk ditampilkan di browser saja (bukan file hasil).
-
-    data berupa byte berkas JPEG (atau objek citra).
-    Pratinjau hanya diperkecil untuk tampilan; file hasil penandatanganan tidak ikut diubah.
-    """
-    img = data.copy() if isinstance(data, Image.Image) else Image.open(io.BytesIO(data))
-    img.thumbnail((sisi, sisi))
-    buf = io.BytesIO()
-    img.convert("L" if img.mode not in ("L", "RGB") else img.mode).save(buf, format="JPEG", quality=90)
-    return buf.getvalue()
 
 
 def kombinasi_per_algoritma():
@@ -231,7 +199,7 @@ def beranda():
     return redirect(url_for("sign"))
 
 
-# ---------------------------------------------------------------- UC-01 Sign Image
+# ---------------------------------------------------------------- F-01 Sign Image
 @app.route("/sign", methods=["GET", "POST"])
 def sign():
     s = sesi()
@@ -248,20 +216,20 @@ def sign():
         else:
             data_asli = berkas.read()                 # file asli sebelum ditandatangani
             try:
-                img = citra.buka_citra(data_asli)
+                img = proses.buka_citra(data_asli)
             except Exception:
                 img = None
                 pesan = "The file cannot be read as an image."
             if img is not None:
                 kunci = kunci_untuk(s, kombinasi)
                 jpeg_ttd, info = proses.tandatangani_citra(img, kunci, nama_berkas=berkas.filename)
-                cek = proses.verifikasi_citra(citra.buka_citra(jpeg_ttd), kunci_publik_sesi(s))
+                cek = proses.verifikasi_citra(proses.buka_citra(jpeg_ttd), kunci_publik_sesi(s))
                 hasil = {
                     "id": secrets.token_hex(4),
                     "nama": Path(berkas.filename).stem,
                     "kombinasi": kombinasi,
                     "lebar": img.size[0], "tinggi": img.size[1], "mode": img.mode,
-                    "hash": citra.hitung_hash(img).hex(),
+                    "hash": proses.hash_hex(img),
                     "keygen_ms": s["keygen_ms"][kombinasi],
                     "hash_ms": info.get("waktu_hash_ms", 0.0),
                     "ttd_ms": info.get("waktu_tanda_tangan_ms", 0.0),
@@ -274,7 +242,7 @@ def sign():
                     "file_asli": info.get("ukuran_file_asli"),
                     "file_bertanda": info.get("ukuran_file_bertanda"),
                     "pertambahan": info.get("pertambahan_file"),
-                    "kunci": ukuran_kunci(kunci),
+                    "kunci": proses.ukuran_kunci(kunci),
                     "waktu": time.strftime("%H:%M:%S"),
                 }
                 s["citra"].append({"id": hasil["id"], "asli": data_asli, "file": jpeg_ttd, "info": hasil})
@@ -308,7 +276,7 @@ def gambar(id_citra):
     else:
         data = _cari_citra(s, id_citra)["file"]
     try:
-        return send_file(io.BytesIO(gambar_pratinjau(data)), mimetype="image/jpeg")
+        return send_file(io.BytesIO(proses.pratinjau(data)), mimetype="image/jpeg")
     except Exception:
         abort(404)
 
@@ -318,12 +286,12 @@ def gambar_asli(id_citra):
     """Pratinjau citra asli sebelum ditandatangani (sisi pengirim)."""
     c = _cari_citra(sesi(), id_citra)
     try:
-        return send_file(io.BytesIO(gambar_pratinjau(c["asli"])), mimetype="image/jpeg")
+        return send_file(io.BytesIO(proses.pratinjau(c["asli"])), mimetype="image/jpeg")
     except Exception:
         abort(404)
 
 
-# ---------------------------------------------------------------- UC-02 Status and Verification
+# ---------------------------------------------------------------- F-02 Status and Verification
 # Halaman ini memperagakan alur pengiriman citra:
 #   sisi pengirim : citra asli -> hash asli -> ditandatangani (sigma1 ECDSA, sigma2 PQC)
 #   perjalanan    : citra dapat mengalami manipulasi (atau tidak)
@@ -331,48 +299,38 @@ def gambar_asli(id_citra):
 @app.route("/verifikasi", methods=["GET", "POST"])
 def verifikasi():
     s = sesi()
-    hasil, dipilih, jenis = None, None, "tanpa"
+    hasil, dipilih, jenis, pesan = None, None, "tanpa", None
     if request.method == "POST" and s["citra"]:
         dipilih = _cari_citra(s, request.form.get("citra"))
         jenis = request.form.get("manipulasi", "tanpa")
-        img_ttd = citra.buka_citra(dipilih["file"])
-        paket = citra.baca_paket(img_ttd)
-        if jenis == "tanpa":
-            label, data_uji = "None", dipilih["file"]
-        elif jenis in manipulasi.MANIPULASI_CITRA:
-            label, data_uji = MANIPULASI_EN.get(jenis, jenis), manipulasi.MANIPULASI_CITRA[jenis](img_ttd, paket)
-        elif jenis in manipulasi.MANIPULASI_TANDA_TANGAN:
-            lain = [c for c in s["citra"] if c["id"] != dipilih["id"]
-                    and c["info"]["kombinasi"] == dipilih["info"]["kombinasi"]]
-            paket_lain = citra.baca_paket(citra.buka_citra(lain[-1]["file"])) if lain else None
-            if jenis.startswith("Penukaran") and paket_lain is None:
-                return render_template("verifikasi.html", hasil=None, dipilih=dipilih,
-                                       pesan="Package swap needs at least two images signed "
-                                             "with the same combination.",
-                                       m_citra=manipulasi.MANIPULASI_CITRA,
-                                       m_ttd=manipulasi.MANIPULASI_TANDA_TANGAN, daftar=s["citra"], jenis=jenis)
-            label = MANIPULASI_EN.get(jenis, jenis)
-            data_uji = manipulasi.MANIPULASI_TANDA_TANGAN[jenis](img_ttd, paket, paket_citra_lain=paket_lain)
-        else:
+        if jenis != "tanpa" and jenis not in proses.MANIPULASI_CITRA + proses.MANIPULASI_TANDA_TANGAN:
             abort(400)
-        img_uji = citra.buka_citra(data_uji)
-        hasil = ringkas_verifikasi(proses.verifikasi_citra(img_uji, kunci_publik_sesi(s)))
-        # sisi pengirim: hash citra asli (dihitung saat penandatanganan)
-        hasil["hash_ttd"] = dipilih["info"]["hash"]
-        # sisi penerima: hash dihitung ulang dari citra yang diterima
-        hasil["hash_uji"] = citra.hitung_hash(img_uji).hex()
-        hasil["ada_paket"] = citra.baca_paket(img_uji) is not None
-        hasil["manipulasi"] = label
-        hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
-        s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
-        s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["waktu_ms"],
-                             "hanya_verifikasi": True})
-    return render_template("verifikasi.html", hasil=hasil, dipilih=dipilih, pesan=None,
-                           m_citra=manipulasi.MANIPULASI_CITRA, m_ttd=manipulasi.MANIPULASI_TANDA_TANGAN,
+        # citra lain dengan kombinasi yang sama, untuk manipulasi "penukaran paket"
+        lain = [c for c in s["citra"] if c["id"] != dipilih["id"]
+                and c["info"]["kombinasi"] == dipilih["info"]["kombinasi"]]
+        data_lain = lain[-1]["file"] if lain else None
+        if jenis.startswith("Penukaran") and data_lain is None:
+            pesan = "Package swap needs at least two images signed with the same combination."
+        else:
+            data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain)
+            img_uji = proses.buka_citra(data_uji)
+            hasil = ringkas_verifikasi(proses.verifikasi_citra(img_uji, kunci_publik_sesi(s)))
+            # sisi pengirim: hash citra asli (dihitung saat penandatanganan)
+            hasil["hash_ttd"] = dipilih["info"]["hash"]
+            # sisi penerima: hash dihitung ulang dari citra yang diterima
+            hasil["hash_uji"] = proses.hash_hex(img_uji)
+            hasil["ada_paket"] = proses.ada_paket(img_uji)
+            hasil["manipulasi"] = "None" if jenis == "tanpa" else MANIPULASI_EN.get(jenis, jenis)
+            hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
+            s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
+            s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["waktu_ms"],
+                                 "hanya_verifikasi": True})
+    return render_template("verifikasi.html", hasil=hasil, dipilih=dipilih, pesan=pesan,
+                           m_citra=proses.MANIPULASI_CITRA, m_ttd=proses.MANIPULASI_TANDA_TANGAN,
                            daftar=s["citra"], waktu=time.time(), jenis=jenis)
 
 
-# ---------------------------------------------------------------- UC-03 External File Verification
+# ---------------------------------------------------------------- F-03 External File Verification
 @app.route("/eksternal", methods=["GET", "POST"])
 def eksternal():
     s = sesi()
@@ -382,32 +340,24 @@ def eksternal():
         if not berkas or not berkas.filename:
             pesan = "Please choose an image file first."
         elif Path(berkas.filename).suffix.lower() not in (".jpg", ".jpeg"):
-            pesan = "Unsupported file format. Please upload a JPEG file."     # UC-03 alur lain
+            pesan = "Unsupported file format. Please upload a JPEG file."
         else:
             data = berkas.read()
             try:
-                img = citra.buka_citra(data)
+                img = proses.buka_citra(data)
             except Exception:
                 img, pesan = None, "The file cannot be read as an image."
             if img is not None:
-                paket = citra.baca_paket(img)
-                if paket:
-                    try:
-                        isi = citra.urai_paket(paket)
-                        paket_info = {"kombinasi": isi.kombinasi, "sig_ecdsa": len(isi.sig_ecdsa),
-                                      "sig_pqc": len(isi.sig_pqc), "nama_berkas": isi.nama_berkas,
-                                      "hash": isi.nilai_hash.hex()}
-                    except Exception:
-                        paket_info = None
+                paket_info = proses.info_paket(img)
                 hasil = ringkas_verifikasi(proses.verifikasi_citra(img, kunci_publik_sesi(s)))
                 hasil["nama"] = berkas.filename
-                hasil["hash_uji"] = citra.hitung_hash(img).hex()
+                hasil["hash_uji"] = proses.hash_hex(img)
                 s["uji"] = data
     return render_template("eksternal.html", hasil=hasil, pesan=pesan, paket=paket_info,
                            ada_kunci=bool(s["kunci"]), waktu=time.time())
 
 
-# ---------------------------------------------------------------- UC-04 Performance Comparison
+# ---------------------------------------------------------------- F-04 Performance Comparison
 @app.route("/kinerja")
 def kinerja():
     s = sesi()
