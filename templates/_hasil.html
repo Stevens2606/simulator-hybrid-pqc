@@ -11,8 +11,9 @@
       </div>
     </div>
     <div class="text-end">
-      <div class="small opacity-75" style="font-size:0.72rem;">Verification time</div>
-      <div class="num-tabular fw-semibold">{{ '%.3f'|format(hasil.waktu_ms) }} ms</div>
+      <div class="small opacity-75" style="font-size:0.72rem;">Verification time (both signatures)</div>
+      <div class="num-tabular fw-semibold">{{ '%.3f'|format(hasil.cek_ms) ~ ' ms' if hasil.cek_ms is not none else 'not checked' }}</div>
+      <div class="small opacity-75" style="font-size:0.72rem;">Total verification process: {{ '%.3f'|format(hasil.waktu_ms) }} ms</div>
     </div>
   </div>
 
