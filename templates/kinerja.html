@@ -23,34 +23,70 @@
       <table class="table table-clean table-hover align-middle">
         <thead class="table-head-surface">
           <tr>
-            <th class="ps-4">Combination</th>
+            <th class="ps-4">Code</th>
+            <th>Combination</th>
             <th class="text-end">NIST level</th>
             <th class="text-end">Key generation (ms)</th>
             <th class="text-end">Signing (ms)</th>
+            <th class="text-end">Total signing process (ms)</th>
             <th class="text-end">Verification (ms)</th>
-            <th class="text-end">PQ public key (bytes)</th>
-            <th class="text-end">Signature size ECDSA + PQ (bytes)</th>
-            <th class="text-end pe-4">File increase (bytes)</th>
+            <th class="text-end pe-4">Total verification process (ms)</th>
           </tr>
         </thead>
         <tbody>
         {% for b in baris %}
           <tr>
-            <td class="ps-4 fw-medium"><span class="d-inline-block rounded-1 me-2" style="width:10px;height:10px;background:{{ b.warna }}"></span>{{ KOMBINASI[b.kombinasi].label }}</td>
+            <td class="ps-4 num-tabular text-muted-custom">{{ b.kode_k }}</td>
+            <td class="fw-medium"><span class="d-inline-block rounded-1 me-2" style="width:10px;height:10px;background:{{ b.warna }}"></span>{{ KOMBINASI[b.kombinasi].label }}</td>
             <td class="text-end num-tabular text-muted-custom">Level {{ b.level }}</td>
             <td class="text-end num-tabular">{{ '%.3f'|format(b.keygen) }}</td>
             <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(b.ttd) }}</td>
+            <td class="text-end num-tabular">{{ '%.3f'|format(b.total) }}</td>
             <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(b.verif) }}</td>
-            <td class="text-end num-tabular">{{ b.kunci.pqc_publik }}</td>
-            <td class="text-end num-tabular">{{ b.sig_ecdsa }} + {{ b.sig_pqc }}</td>
-            <td class="text-end num-tabular pe-4">{{ '%.0f'|format(b.pertambahan) }}</td>
+            <td class="text-end num-tabular pe-4">{{ '%.3f'|format(b.verif_total) }}</td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
   </div>
-  <div class="card-footer small">Signing = creating both signatures from the hash value. Verification = reading the package, recomputing the hash, and checking both signatures.</div>
+  <div class="card-footer small">Signing = creating both signatures from the hash value. Verification = checking both signatures against the recomputed hash. The total processes also include hashing and inserting the package (signing), or reading the package and recomputing the hash (verification).</div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-hdd text-muted-custom"></i> Data Size (bytes)</div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-clean table-hover align-middle">
+        <thead class="table-head-surface">
+          <tr>
+            <th class="ps-4">Code</th>
+            <th>Combination</th>
+            <th class="text-end">ECDSA public / private key</th>
+            <th class="text-end">PQ public / private key</th>
+            <th class="text-end">ECDSA signature</th>
+            <th class="text-end">PQ signature</th>
+            <th class="text-end pe-4">File increase</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for b in baris %}
+          <tr>
+            <td class="ps-4 num-tabular text-muted-custom">{{ b.kode_k }}</td>
+            <td class="fw-medium">{{ KOMBINASI[b.kombinasi].label }}</td>
+            <td class="text-end num-tabular">{{ b.kunci.ecdsa_publik }} / {{ b.kunci.ecdsa_privat }}</td>
+            <td class="text-end num-tabular">{{ b.kunci.pqc_publik }} / {{ b.kunci.pqc_privat }}</td>
+            <td class="text-end num-tabular">{{ b.sig_ecdsa }}</td>
+            <td class="text-end num-tabular">{{ b.sig_pqc }}</td>
+            <td class="text-end num-tabular pe-4">{{ '%.0f'|format(b.pertambahan) }} ({{ '%.2f'|format(b.pertambahan_persen) }}%)</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card-footer small">Signature sizes are from the last image signed with that combination; ECDSA and Falcon signatures can differ slightly in length between signings.</div>
+</div>
 </div>
 
 <div class="row g-4">
@@ -72,7 +108,7 @@
   </div>
   <div class="col-lg-6">
     <div class="card h-100">
-      <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-patch-check text-muted-custom"></i> Verification Time (ms)</div>
+      <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-patch-check text-muted-custom"></i> Verification Time, both signatures (ms)</div>
       <div class="card-body">
         {% for b in baris %}
           <div class="d-flex justify-content-between align-items-baseline small">

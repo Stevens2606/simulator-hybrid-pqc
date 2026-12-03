@@ -42,6 +42,7 @@ from flask import Flask, abort, redirect, render_template, request, send_file, s
 from core import proses
 
 KOMBINASI = proses.KOMBINASI   # daftar 17 kombinasi, diambil lewat proses.py
+KODE_K = {kode: f"K{i}" for i, kode in enumerate(KOMBINASI, 1)}   # urutan sama dengan Tabel 3.11
 
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(16)
@@ -171,6 +172,10 @@ def ringkas_verifikasi(hasil):
         "kombinasi": hasil.get("kombinasi"),
         "nama_berkas_asal": hasil.get("nama_berkas_asal"),
         "hash_tersimpan": hasil.get("hash_tersimpan"),
+        # Tabel 2.7: waktu verifikasi = pemeriksaan kedua tanda tangan saja (waktu_cek_ttd_ms);
+        # None bila tanda tangan tidak sempat diperiksa (paket tidak ada / rusak / kunci tidak ada).
+        "cek_ms": hasil.get("waktu_cek_ttd_ms"),
+        # waktu proses verifikasi keseluruhan: baca paket + hash ulang + pemeriksaan tanda tangan
         "waktu_ms": hasil.get("waktu_verifikasi_ms", 0.0),
     }
 
@@ -235,13 +240,16 @@ def sign():
                     "ttd_ms": info.get("waktu_tanda_tangan_ms", 0.0),
                     "simpan_ms": info.get("waktu_simpan_ms", 0.0),
                     "total_ms": info.get("waktu_total_ms", 0.0),
-                    "verif_ms": cek.get("waktu_verifikasi_ms", 0.0),
+                    "verif_ms": cek.get("waktu_cek_ttd_ms") or 0.0,          # waktu verifikasi (Tabel 2.7)
+                    "verif_total_ms": cek.get("waktu_verifikasi_ms", 0.0),   # proses verifikasi keseluruhan
                     "sig_ecdsa": info.get("ukuran_sig_ecdsa"),
                     "sig_pqc": info.get("ukuran_sig_pqc"),
                     "paket": info.get("ukuran_paket"),
                     "file_asli": info.get("ukuran_file_asli"),
                     "file_bertanda": info.get("ukuran_file_bertanda"),
                     "pertambahan": info.get("pertambahan_file"),
+                    "pertambahan_persen": (100.0 * info["pertambahan_file"] / info["ukuran_file_asli"]
+                                           if info.get("ukuran_file_asli") else 0.0),
                     "kunci": proses.ukuran_kunci(kunci),
                     "waktu": time.strftime("%H:%M:%S"),
                 }
@@ -323,8 +331,9 @@ def verifikasi():
             hasil["manipulasi"] = "None" if jenis == "tanpa" else MANIPULASI_EN.get(jenis, jenis)
             hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
             s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
-            s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["waktu_ms"],
-                                 "hanya_verifikasi": True})
+            if hasil["cek_ms"] is not None:    # hanya bila kedua tanda tangan benar-benar diperiksa
+                s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["cek_ms"],
+                                     "verif_total_ms": hasil["waktu_ms"], "hanya_verifikasi": True})
     return render_template("verifikasi.html", hasil=hasil, dipilih=dipilih, pesan=pesan,
                            m_citra=proses.MANIPULASI_CITRA, m_ttd=proses.MANIPULASI_TANDA_TANGAN,
                            daftar=s["citra"], waktu=time.time(), jenis=jenis)
@@ -364,19 +373,21 @@ def kinerja():
     baris = []
     for k, data in KOMBINASI.items():
         ttd = [r for r in s["riwayat"] if r["kombinasi"] == k and not r.get("hanya_verifikasi")]
-        ver = [r["verif_ms"] for r in s["riwayat"] if r["kombinasi"] == k]
+        ver = [r for r in s["riwayat"] if r["kombinasi"] == k and r.get("verif_ms") is not None]
         if not ttd:
             continue
-        rata = lambda kunci: statistics.mean(r[kunci] for r in ttd)
+        rata = lambda daftar, kunci: statistics.mean(r[kunci] for r in daftar)
+        # KF-07: seluruh metrik Tabel 2.7 ditampilkan untuk setiap kombinasi yang sudah dijalankan
         baris.append({
-            "kombinasi": k, "algoritma": data["algoritma"], "level": data["level_nist"],
+            "kombinasi": k, "kode_k": KODE_K[k], "algoritma": data["algoritma"], "level": data["level_nist"],
             "warna": WARNA_ALGORITMA.get(data["algoritma"], "#5B7DB1"),
             "n_ttd": len(ttd), "n_ver": len(ver),
             "keygen": s["keygen_ms"].get(k, 0.0),
-            "ttd": rata("ttd_ms"), "total": rata("total_ms"),
-            "verif": statistics.mean(ver) if ver else 0.0,
+            "ttd": rata(ttd, "ttd_ms"), "total": rata(ttd, "total_ms"),
+            "verif": rata(ver, "verif_ms") if ver else 0.0,
+            "verif_total": rata(ver, "verif_total_ms") if ver else 0.0,
             "kunci": ttd[-1]["kunci"], "sig_ecdsa": ttd[-1]["sig_ecdsa"], "sig_pqc": ttd[-1]["sig_pqc"],
-            "pertambahan": rata("pertambahan"),
+            "pertambahan": rata(ttd, "pertambahan"), "pertambahan_persen": rata(ttd, "pertambahan_persen"),
         })
     # urutkan: keluarga algoritma, lalu level NIST
     baris.sort(key=lambda b: (URUTAN_ALGORITMA.index(b["algoritma"]) if b["algoritma"] in URUTAN_ALGORITMA else 99,

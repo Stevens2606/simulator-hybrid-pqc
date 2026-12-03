@@ -137,7 +137,8 @@
             {% else %}
               <span class="state-mark is-fail"><i class="bi bi-x-circle-fill"></i> not matched</span>
             {% endif %}</td></tr>
-          <tr><th>Verification time</th><td class="num-tabular">{{ '%.3f'|format(hasil.waktu_ms) }} ms</td></tr>
+          <tr><th>Verification time (both signatures)</th><td class="num-tabular">{{ '%.3f'|format(hasil.cek_ms) ~ ' ms' if hasil.cek_ms is not none else 'not checked' }}</td></tr>
+          <tr><th>Total verification process time</th><td class="num-tabular">{{ '%.3f'|format(hasil.waktu_ms) }} ms</td></tr>
         </table>
 
         {% set ok = hasil.status == 'VALID' %}

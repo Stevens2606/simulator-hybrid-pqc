@@ -97,13 +97,14 @@
           <tr><th class="ps-4">ECDSA / post-quantum signature</th><td class="pe-4 num-tabular">{{ hasil.sig_ecdsa }} bytes / {{ hasil.sig_pqc }} bytes</td></tr>
           <tr><th class="ps-4">ECDSA / post-quantum public key</th><td class="pe-4 num-tabular">{{ hasil.kunci.ecdsa_publik }} bytes / {{ hasil.kunci.pqc_publik }} bytes</td></tr>
           <tr><th class="ps-4">ECDSA / post-quantum private key</th><td class="pe-4 num-tabular">{{ hasil.kunci.ecdsa_privat }} bytes / {{ hasil.kunci.pqc_privat }} bytes</td></tr>
-          <tr><th class="ps-4">JPEG file size</th><td class="pe-4">original <span class="num-tabular">{{ hasil.file_asli }}</span> bytes → signed <span class="num-tabular">{{ hasil.file_bertanda }}</span> bytes (increase of <b class="num-tabular">{{ hasil.pertambahan }} bytes</b>)</td></tr>
+          <tr><th class="ps-4">JPEG file size</th><td class="pe-4">original <span class="num-tabular">{{ hasil.file_asli }}</span> bytes → signed <span class="num-tabular">{{ hasil.file_bertanda }}</span> bytes (increase of <b class="num-tabular">{{ hasil.pertambahan }} bytes</b>, {{ '%.2f'|format(hasil.pertambahan_persen) }}%)</td></tr>
           <tr><th class="ps-4">Key generation time</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.keygen_ms) }} ms</td></tr>
           <tr><th class="ps-4">Hashing time</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.hash_ms) }} ms</td></tr>
           <tr><th class="ps-4">Signing time (ECDSA + post-quantum)</th><td class="pe-4 num-tabular fw-bold">{{ '%.3f'|format(hasil.ttd_ms) }} ms</td></tr>
           <tr><th class="ps-4">Package insertion time</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.simpan_ms) }} ms</td></tr>
-          <tr><th class="ps-4">Total processing time</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.total_ms) }} ms</td></tr>
-          <tr><th class="ps-4">Verification time</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.verif_ms) }} ms</td></tr>
+          <tr><th class="ps-4">Total signing process time</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.total_ms) }} ms</td></tr>
+          <tr><th class="ps-4">Verification time (both signatures)</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.verif_ms) }} ms</td></tr>
+          <tr><th class="ps-4">Total verification process time</th><td class="pe-4 num-tabular">{{ '%.3f'|format(hasil.verif_total_ms) }} ms</td></tr>
         </tbody>
       </table>
     </div>
