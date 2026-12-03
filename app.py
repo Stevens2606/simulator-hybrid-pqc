@@ -343,7 +343,7 @@ def verifikasi():
 @app.route("/eksternal", methods=["GET", "POST"])
 def eksternal():
     s = sesi()
-    hasil, pesan, paket_info = None, None, None
+    hasil, pesan, paket_info, ada_paket = None, None, None, False
     if request.method == "POST":
         berkas = request.files.get("citra")
         if not berkas or not berkas.filename:
@@ -357,12 +357,13 @@ def eksternal():
             except Exception:
                 img, pesan = None, "The file cannot be read as an image."
             if img is not None:
-                paket_info = proses.info_paket(img)
+                paket_info = proses.info_paket(img)      # None bila paket tidak ada atau rusak
+                ada_paket = proses.ada_paket(img)        # membedakan "tidak ada" dan "rusak"
                 hasil = ringkas_verifikasi(proses.verifikasi_citra(img, kunci_publik_sesi(s)))
                 hasil["nama"] = berkas.filename
                 hasil["hash_uji"] = proses.hash_hex(img)
                 s["uji"] = data
-    return render_template("eksternal.html", hasil=hasil, pesan=pesan, paket=paket_info,
+    return render_template("eksternal.html", hasil=hasil, pesan=pesan, paket=paket_info, ada_paket=ada_paket,
                            ada_kunci=bool(s["kunci"]), waktu=time.time())
 
 

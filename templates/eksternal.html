@@ -37,7 +37,11 @@
               <tr><th>Length of σ<sub>1</sub> / σ<sub>2</sub></th><td class="num-tabular">{{ paket.sig_ecdsa }} bytes / {{ paket.sig_pqc }} bytes</td></tr>
             </table>
           {% else %}
-            <p class="small text-muted-custom mb-3">The signature package cannot be read.</p>
+            {% if ada_paket %}
+            <p class="small text-muted-custom mb-3">A signature package was found, but it is damaged or incomplete.</p>
+            {% else %}
+            <p class="small text-muted-custom mb-3">No signature package found in this file.</p>
+            {% endif %}
           {% endif %}
           <div class="preview-frame">
             <img class="pratinjau" src="{{ url_for('gambar', id_citra='uji') }}?t={{ waktu }}" alt="Verified image">
