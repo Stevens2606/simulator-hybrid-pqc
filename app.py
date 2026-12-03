@@ -8,7 +8,7 @@ Rancangan mengikuti Bab III (subbab 3.6):
   /asli/<id>       -> pratinjau citra asli sebelum ditandatangani (sisi pengirim)
   /verifikasi      -> Status and Verification    (F-02), alur pengirim -> penerima
   /eksternal       -> External File Verification (F-03)
-  /kinerja         -> Performance Comparison     (F-04)
+  /kinerja         -> Performance Comparison     (F-04), termasuk Batch Test (F-05)
   /reset           -> menghapus data sesi
 
 Citra tetap berformat JPEG: paket tanda tangan biner (enam data) disisipkan ke metadata JPEG
@@ -409,7 +409,7 @@ def _tampilkan_kinerja(pesan_batch=None):
                            kode_k=KODE_K, kelompok=kombinasi_per_algoritma(), maks_batch=proses.MAKS_BATCH_CITRA)
 
 
-# ---------------------------------------------------------------- F-04 Batch Test (banyak citra sekaligus)
+# ---------------------------------------------------------------- F-05 Batch Test (banyak citra sekaligus)
 # Banyak citra (ZIP atau beberapa JPEG) diuji dengan kombinasi yang dipilih dalam satu kali proses.
 # Prosesnya bisa beberapa menit (SLH-DSA varian s lambat), jadi dijalankan di thread terpisah dan
 # halaman menanyakan progresnya setiap detik. Hasilnya untuk demonstrasi, bukan data Bab IV.
@@ -466,6 +466,7 @@ def batch_mulai():
     job = {"status": "berjalan", "selesai": 0, "total": len(daftar_citra) * len(daftar_kombinasi),
            "keterangan": "", "batal": False, "galat": None, "baris": [], "keygen_ms": {},
            "n_citra": len(daftar_citra), "n_kombinasi": len(daftar_kombinasi),
+           "kombinasi": daftar_kombinasi,          # agar pilihan checkbox tetap setelah halaman dimuat ulang
            "dilewati": dilewati, "mulai": time.time(), "durasi_s": None}
     _BATCH[kode] = job
     threading.Thread(target=_jalankan_batch, args=(job, daftar_citra, daftar_kombinasi), daemon=True).start()

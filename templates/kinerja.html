@@ -53,7 +53,7 @@
           <div class="small text-muted-custom mb-1">{{ algoritma }}</div>
           {% for kode, data in daftar %}
           <div class="form-check">
-            <input class="form-check-input cek-batch" type="checkbox" name="kombinasi" value="{{ kode }}" id="b-{{ loop.index }}-{{ algoritma }}" checked>
+            <input class="form-check-input cek-batch" type="checkbox" name="kombinasi" value="{{ kode }}" id="b-{{ loop.index }}-{{ algoritma }}" {% if not batch or kode in batch.kombinasi %}checked{% endif %}>
             <label class="form-check-label small" for="b-{{ loop.index }}-{{ algoritma }}">{{ kode_k[kode] }} · {{ data.label }}</label>
           </div>
           {% endfor %}
