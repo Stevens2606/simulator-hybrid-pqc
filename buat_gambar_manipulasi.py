@@ -21,12 +21,14 @@ from PIL import Image
 
 from core import citra, manipulasi
 
-# Ambil citra sampel pertama kategori Besar dari sampel_90.csv
-with open("sampel_90.csv", encoding="utf-8") as f:
+# Ambil citra sampel pertama kategori Besar dari sampel_30.csv
+with open("sampel_30.csv", encoding="utf-8") as f:
     baris = next(d for d in csv.DictReader(f) if d["kategori"] == "Besar")
 path = Path("sampel") / "Besar" / Path(baris["file"]).name
-asli = citra.buka_citra(str(path)).convert("L")
-paket = "{}"  # paket tidak berpengaruh pada tampilan piksel
+# Dibuka persis seperti pada pengujian (tanpa convert), agar tabel kuantisasi JPEG asli
+# ikut terbawa dan hasil manipulasinya sama dengan yang diuji. Seluruh sampel bermode L.
+asli = citra.buka_citra(str(path))
+paket = None  # tanpa paket: hanya tampilan piksel yang dibandingkan
 print("Citra contoh:", path, asli.size)
 
 judul = ["Citra asli", "Perubahan satu piksel", "Penambahan bercak", "Kecerahan dan kontras",
