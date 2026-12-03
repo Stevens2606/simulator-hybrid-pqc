@@ -91,7 +91,8 @@
             <th class="text-end">Verification (ms)</th>
             <th class="text-end">Total verification process (ms)</th>
             <th class="text-end">PQ signature (B)</th>
-            <th class="text-end pe-3">File increase (%)</th>
+            <th class="text-end">File increase (%)</th>
+            <th class="text-end pe-3">Signed images</th>
           </tr>
         </thead>
         <tbody>
@@ -106,18 +107,79 @@
             <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(r.verif) }}</td>
             <td class="text-end num-tabular">{{ '%.3f'|format(r.verif_total) }}</td>
             <td class="text-end num-tabular">{{ r.sig_pqc }}</td>
-            <td class="text-end num-tabular pe-3">{{ '%.2f'|format(r.persen) }}</td>
+            <td class="text-end num-tabular">{{ '%.2f'|format(r.persen) }}</td>
+            <td class="text-end pe-3 text-nowrap">
+              {% if r.n_bertanda %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('batch_unduh_citra', kode_k=r.kode_k) }}" title="Download the {{ r.n_bertanda }} signed images of {{ r.kode_k }} as a ZIP file"><i class="bi bi-file-earmark-zip me-1"></i>ZIP</a>{% else %}–{% endif %}
+            </td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
-    <div class="small text-muted-custom mt-2">Times are averages over the images in this batch (one run per image). Key generation is done once per combination.</div>
+    <div class="small text-muted-custom mt-2">Times are averages over the images in this batch (one run per image). Key generation is done once per combination. "Signed images" downloads the signed JPEG files of one combination; they can be checked again in Batch Verification below.</div>
     {% endif %}
     {% endif %}
     {% if batch.dilewati %}
     <div class="small mt-3"><b>Skipped files:</b>
       {% for nama, alasan in batch.dilewati %}<div class="text-muted-custom">{{ nama }}: {{ alasan }}</div>{% endfor %}
+    </div>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mb-4" id="verif-batch">
+  <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-shield-check text-muted-custom"></i> Batch Verification (multiple signed images at once)</div>
+  <div class="card-body">
+    <p class="small text-muted-custom mb-3">Upload a ZIP file or several signed JPEG images (up to {{ maks_batch }}), for example the ZIP downloaded from the Batch Test above, with or without changing some images. Every image is verified with the same AND rule as the Status and Verification page: VALID only if both signatures match the recomputed hash. Images can only be VALID if they were signed in this session.</p>
+
+    {% if pesan_verif %}
+    <div class="notice-box notice-warn mb-3"><i class="bi bi-exclamation-triangle-fill mt-1"></i><div>{{ pesan_verif }}</div></div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('batch_verifikasi') }}" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-end">
+      <div class="flex-grow-1">
+        <label class="form-label fw-medium" for="berkas_verif">Signed images (ZIP or JPEG files)</label>
+        <input class="form-control" type="file" id="berkas_verif" name="berkas_verif" accept=".zip,.jpg,.jpeg" multiple required>
+      </div>
+      <button type="submit" class="btn btn-primary"><i class="bi bi-shield-check me-1"></i> Verify Batch</button>
+    </form>
+
+    {% if verif_batch %}
+    <hr>
+    <div class="small mb-2">
+      <b>Result:</b> {{ verif_batch.n_valid }} of {{ verif_batch.baris|length }} images VALID,
+      {{ verif_batch.baris|length - verif_batch.n_valid }} INVALID.
+    </div>
+    <div class="table-responsive">
+      <table class="table table-clean table-hover align-middle mb-0">
+        <thead class="table-head-surface">
+          <tr>
+            <th class="ps-3">No</th><th>Image</th><th>Combination (from package)</th>
+            <th class="text-center">ECDSA</th><th class="text-center">Post-quantum</th>
+            <th>Status</th><th class="pe-3">Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for r in verif_batch.baris %}
+          {% set ok = r.status == 'VALID' %}
+          <tr>
+            <td class="ps-3 num-tabular text-muted-custom">{{ loop.index }}</td>
+            <td class="fw-medium text-break">{{ r.nama }}</td>
+            <td>{% if r.kombinasi in KOMBINASI %}<span class="num-tabular text-muted-custom me-1">{{ r.kode_k }}</span>{{ KOMBINASI[r.kombinasi].label }}{% else %}–{% endif %}</td>
+            {% for c in (r.ecdsa, r.pqc) %}
+            <td class="text-center">{% if c is none %}<span class="text-muted-custom">not checked</span>{% elif c %}<i class="bi bi-check-circle-fill" style="color:var(--valid-ink)" title="match"></i>{% else %}<i class="bi bi-x-circle-fill" style="color:var(--invalid-ink)" title="no match"></i>{% endif %}</td>
+            {% endfor %}
+            <td><span class="fw-semibold" style="color:var({{ '--valid-ink' if ok else '--invalid-ink' }})"><i class="bi {{ 'bi-shield-fill-check' if ok else 'bi-shield-fill-x' }} me-1"></i>{{ r.status_en }}</span></td>
+            <td class="pe-3 small">{{ r.alasan }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if verif_batch.dilewati %}
+    <div class="small mt-3"><b>Skipped files:</b>
+      {% for nama, alasan in verif_batch.dilewati %}<div class="text-muted-custom">{{ nama }}: {{ alasan }}</div>{% endfor %}
     </div>
     {% endif %}
     {% endif %}

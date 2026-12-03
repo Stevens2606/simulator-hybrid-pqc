@@ -309,16 +309,23 @@ def baca_berkas_batch(berkas):
     return daftar, dilewati
 
 
-def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None):
+def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None, simpan=None):
     """Menandatangani lalu memverifikasi setiap citra dengan setiap kombinasi yang dipilih.
 
     daftar_citra     : [(nama, isi_bytes)] dari baca_berkas_batch()
     daftar_kombinasi : kode kombinasi, mis. ["ECDSA-P256+ML-DSA-44", ...]
     progres          : fungsi opsional progres(selesai, total, keterangan) untuk tampilan web
     dibatalkan       : fungsi opsional tanpa argumen; bila mengembalikan True, proses berhenti
+    simpan           : dict opsional; bila diberikan, diisi
+                       simpan["kunci_publik"] = {kombinasi: kunci_publik} dan
+                       simpan["berkas"] = [(kombinasi, nama, jpeg_bertanda_bytes)],
+                       agar citra bertanda tangan bisa diunduh lalu diverifikasi ulang (verifikasi_batch).
     Kunci dibangkitkan SATU kali per kombinasi (seperti satu sesi penandatangan).
     Mengembalikan (baris, keygen_ms): baris = satu dict per citra x kombinasi.
     """
+    if simpan is not None:
+        simpan.setdefault("kunci_publik", {})
+        simpan.setdefault("berkas", [])
     total = len(daftar_citra) * len(daftar_kombinasi)
     selesai, baris, keygen_ms = 0, [], {}
     for kombinasi in daftar_kombinasi:
@@ -327,6 +334,8 @@ def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None):
         kunci, rinci = ukur_keygen_rinci(kombinasi)
         keygen_ms[kombinasi] = rinci["keygen_total_ms"]
         kunci_pub = {kombinasi: hybrid.kunci_publik_dari(kunci)}
+        if simpan is not None:
+            simpan["kunci_publik"][kombinasi] = kunci_pub[kombinasi]   # hanya kunci PUBLIK yang disimpan
         for nama, isi in daftar_citra:
             if dibatalkan and dibatalkan():
                 break
@@ -335,6 +344,8 @@ def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None):
             img = citra.buka_citra(isi)
             jpeg_ttd, info = tandatangani_citra(img, kunci, nama_berkas=nama)
             cek = verifikasi_citra(citra.buka_citra(jpeg_ttd), kunci_pub)
+            if simpan is not None:
+                simpan["berkas"].append((kombinasi, nama, jpeg_ttd))
             baris.append({
                 "citra": nama,
                 "kombinasi": kombinasi,
@@ -354,3 +365,22 @@ def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None):
     if progres:
         progres(selesai, total, "")
     return baris, keygen_ms
+
+
+def verifikasi_batch(daftar_citra, kunci_publik_per_kombinasi):
+    """Memverifikasi sekumpulan citra bertanda tangan sekaligus (sisi penerima).
+
+    daftar_citra               : [(nama, isi_bytes)] dari baca_berkas_batch()
+    kunci_publik_per_kombinasi : {kode_kombinasi: kunci_publik}; kombinasi tiap citra dibaca dari paketnya
+    Setiap citra diperiksa dengan verifikasi_citra(), yaitu aturan AND yang sama dengan halaman
+    Status and Verification: hash dihitung ulang dari berkas, lalu kedua tanda tangan dicek.
+    Mengembalikan [(nama, hasil_verifikasi_citra)] dengan urutan sama seperti daftar_citra.
+    """
+    hasil = []
+    for nama, isi in daftar_citra:
+        try:
+            img = citra.buka_citra(isi)
+        except Exception:                      # sudah dicek di baca_berkas_batch, dijaga sekali lagi
+            continue
+        hasil.append((nama, verifikasi_citra(img, kunci_publik_per_kombinasi)))
+    return hasil

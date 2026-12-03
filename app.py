@@ -9,6 +9,7 @@ Rancangan mengikuti Bab III (subbab 3.6):
   /verifikasi      -> Status and Verification    (F-02), alur pengirim -> penerima
   /eksternal       -> External File Verification (F-03)
   /kinerja         -> Performance Comparison     (F-04), termasuk Batch Test (F-05)
+                      dan Batch Verification (F-06)
   /reset           -> menghapus data sesi
 
 Citra tetap berformat JPEG: paket tanda tangan biner (enam data) disisipkan ke metadata JPEG
@@ -32,7 +33,9 @@ lalu buka http://127.0.0.1:5000 di browser.
 """
 
 import io
+import re
 import secrets
+import zipfile
 import csv
 import statistics
 import threading
@@ -133,7 +136,8 @@ def sesi():
     if kode not in _SESI:
         kode = secrets.token_hex(8)
         session["kode"] = kode
-        _SESI[kode] = {"kunci": {}, "keygen_ms": {}, "citra": [], "riwayat": [], "uji": None}
+        _SESI[kode] = {"kunci": {}, "keygen_ms": {}, "citra": [], "riwayat": [], "uji": None,
+                       "verif_batch": None}
     return _SESI[kode]
 
 
@@ -376,7 +380,7 @@ def kinerja():
     return _tampilkan_kinerja()
 
 
-def _tampilkan_kinerja(pesan_batch=None):
+def _tampilkan_kinerja(pesan_batch=None, pesan_verif=None):
     s = sesi()
     baris = []
     for k, data in KOMBINASI.items():
@@ -406,6 +410,7 @@ def _tampilkan_kinerja(pesan_batch=None):
     batch = _BATCH.get(session.get("kode"))
     return render_template("kinerja.html", baris=baris, maks_ttd=maks_ttd, maks_ver=maks_ver, legenda=legenda,
                            batch=batch, ringkasan_batch=_ringkasan_batch(batch), pesan_batch=pesan_batch,
+                           verif_batch=s.get("verif_batch"), pesan_verif=pesan_verif,
                            kode_k=KODE_K, kelompok=kombinasi_per_algoritma(), maks_batch=proses.MAKS_BATCH_CITRA)
 
 
@@ -430,6 +435,7 @@ def _ringkasan_batch(batch):
             "ttd": rata("waktu_tanda_tangan_ms"), "total": rata("waktu_penandatanganan_total_ms"),
             "verif": rata("waktu_cek_ttd_ms"), "verif_total": rata("waktu_verifikasi_total_ms"),
             "sig_pqc": b[-1]["sig_pqc_byte"], "persen": rata("pertambahan_file_persen"),
+            "n_bertanda": sum(1 for x in batch["simpan"]["berkas"] if x[0] == k),
         })
     return hasil
 
@@ -440,7 +446,8 @@ def _jalankan_batch(job, daftar_citra, daftar_kombinasi):
         job.update(selesai=selesai, total=total, keterangan=keterangan)
     try:
         job["baris"], job["keygen_ms"] = proses.uji_batch(
-            daftar_citra, daftar_kombinasi, progres=progres, dibatalkan=lambda: job["batal"])
+            daftar_citra, daftar_kombinasi, progres=progres, dibatalkan=lambda: job["batal"],
+            simpan=job["simpan"])
         job["status"] = "dibatalkan" if job["batal"] else "selesai"
     except Exception as e:                       # galat ditampilkan, server tetap berjalan
         job["status"], job["galat"] = "gagal", f"{type(e).__name__}: {e}"
@@ -467,6 +474,7 @@ def batch_mulai():
            "keterangan": "", "batal": False, "galat": None, "baris": [], "keygen_ms": {},
            "n_citra": len(daftar_citra), "n_kombinasi": len(daftar_kombinasi),
            "kombinasi": daftar_kombinasi,          # agar pilihan checkbox tetap setelah halaman dimuat ulang
+           "simpan": {"kunci_publik": {}, "berkas": []},   # citra bertanda tangan + kunci publik (F-06)
            "dilewati": dilewati, "mulai": time.time(), "durasi_s": None}
     _BATCH[kode] = job
     threading.Thread(target=_jalankan_batch, args=(job, daftar_citra, daftar_kombinasi), daemon=True).start()
@@ -503,6 +511,59 @@ def batch_unduh():
         w.writerow({"kode": KODE_K[x["kombinasi"]], **x})
     return send_file(io.BytesIO(teks.getvalue().encode("utf-8")), mimetype="text/csv",
                      as_attachment=True, download_name="batch_test_results.csv")
+
+
+# ---------------------------------------------------------------- F-06 Batch Verification
+# Sisi penerima untuk Batch Test: citra bertanda tangan dari batch diunduh sebagai ZIP (per kombinasi),
+# boleh diubah, lalu diunggah kembali dan diverifikasi sekaligus. Status setiap citra ditentukan oleh
+# aturan AND yang sama dengan halaman Status and Verification (Tabel 3.13).
+def _nama_aman(teks):
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", teks).strip("_")
+
+
+@app.route("/kinerja/batch/citra/<kode_k>")
+def batch_unduh_citra(kode_k):
+    """ZIP berisi citra JPEG bertanda tangan untuk satu kombinasi dari batch terakhir."""
+    job = _BATCH.get(session.get("kode"))
+    kombinasi = next((k for k, v in KODE_K.items() if v == kode_k), None)
+    if not job or kombinasi is None:
+        abort(404)
+    berkas = [(nama, isi) for k, nama, isi in job["simpan"]["berkas"] if k == kombinasi]
+    if not berkas:
+        abort(404)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as arsip:   # JPEG sudah terkompresi
+        for nama, isi in berkas:
+            arsip.writestr(nama, isi)
+    buf.seek(0)
+    nama_zip = f"signed_{kode_k}_{_nama_aman(KOMBINASI[kombinasi]['label'])}.zip"
+    return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=nama_zip)
+
+
+@app.route("/kinerja/batch/verifikasi", methods=["POST"])
+def batch_verifikasi():
+    s = sesi()
+    berkas = [(f.filename, f.read()) for f in request.files.getlist("berkas_verif") if f and f.filename]
+    if not berkas:
+        return _tampilkan_kinerja(pesan_verif="Please choose a ZIP file or several signed JPEG images first.")
+    daftar_citra, dilewati = proses.baca_berkas_batch(berkas)
+    if not daftar_citra:
+        return _tampilkan_kinerja(pesan_verif="No JPEG image could be read from the uploaded files.")
+    # Kunci publik: dari halaman Sign Image (sesi) dan dari Batch Test terakhir.
+    # Bila kombinasi yang sama ada di keduanya, kunci batch dipakai karena ZIP berasal dari batch.
+    kunci_pub = dict(kunci_publik_sesi(s))
+    job = _BATCH.get(session.get("kode"))
+    if job:
+        kunci_pub.update(job["simpan"]["kunci_publik"])
+    baris = []
+    for nama, hasil in proses.verifikasi_batch(daftar_citra, kunci_pub):
+        r = ringkas_verifikasi(hasil)
+        r["nama"] = nama
+        r["kode_k"] = KODE_K.get(r["kombinasi"], "–")
+        baris.append(r)
+    s["verif_batch"] = {"baris": baris, "dilewati": dilewati,
+                        "n_valid": sum(r["status"] == "VALID" for r in baris)}
+    return redirect(url_for("kinerja") + "#verif-batch")
 
 
 @app.route("/reset")
