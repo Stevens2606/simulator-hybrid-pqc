@@ -63,54 +63,64 @@ def _simpan_jpeg(img_baru, img_asli, paket):
 
 # Letak sasaran dihitung di fungsi tersendiri supaya halaman Status and Verification bisa
 # menandai bagian citra yang sama persis dengan yang diubah oleh fungsi manipulasi.
+#
+# Setiap fungsi manipulasi citra menerima parameter tambahan (opsional) supaya pengguna simulator
+# bisa mengatur besar gangguan. Bila parameter tidak diisi, dipakai nilai tetap di atas, yaitu
+# nilai yang sama dengan pengujian fungsional. uji_fungsional.py SELALU memanggil tanpa parameter.
 
-def titik_satu_piksel(lebar, tinggi):
-    """Koordinat (x, y) piksel yang diubah: titik tengah citra."""
-    return lebar // 2, tinggi // 2
+def titik_satu_piksel(lebar, tinggi, x=None, y=None):
+    """Koordinat (x, y) piksel yang diubah: titik tengah citra, kecuali x/y diisi."""
+    return (lebar // 2 if x is None else x), (tinggi // 2 if y is None else y)
 
 
-def kotak_bercak(lebar, tinggi):
-    """Kotak (x0, y0, x1, y1) area bercak; x1 dan y1 tidak termasuk (seperti slicing NumPy)."""
-    x0, y0 = int(lebar * ROI_POSISI[0]), int(tinggi * ROI_POSISI[1])
-    x1 = x0 + max(1, int(lebar * ROI_UKURAN[0]))
-    y1 = y0 + max(1, int(tinggi * ROI_UKURAN[1]))
+def kotak_bercak(lebar, tinggi, posisi=ROI_POSISI, ukuran=ROI_UKURAN):
+    """Kotak (x0, y0, x1, y1) area bercak; x1 dan y1 tidak termasuk (seperti slicing NumPy).
+
+    posisi dan ukuran relatif terhadap lebar dan tinggi citra (0.30 = 30%). Kotak dipangkas
+    supaya tidak keluar dari citra.
+    """
+    x0, y0 = int(lebar * posisi[0]), int(tinggi * posisi[1])
+    x1 = min(lebar, x0 + max(1, int(lebar * ukuran[0])))
+    y1 = min(tinggi, y0 + max(1, int(tinggi * ukuran[1])))
     return x0, y0, x1, y1
 
 
-def ubah_satu_piksel(img, paket):
+def ubah_satu_piksel(img, paket, x=None, y=None, delta=SATU_PIKSEL_DELTA):
+    """Intensitas satu piksel dinaikkan sebesar delta (diturunkan bila piksel sudah terlalu terang)."""
     arr = _ke_array(img)
-    x, y = titik_satu_piksel(arr.shape[1], arr.shape[0])
-    delta = SATU_PIKSEL_DELTA if np.max(arr[y, x]) <= 255 - SATU_PIKSEL_DELTA else -SATU_PIKSEL_DELTA
+    x, y = titik_satu_piksel(arr.shape[1], arr.shape[0], x, y)
+    delta = delta if np.max(arr[y, x]) <= 255 - delta else -delta
     arr[y, x] = arr[y, x] + delta
     return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
 
 
-def tambah_bercak(img, paket):
+def tambah_bercak(img, paket, posisi=ROI_POSISI, ukuran=ROI_UKURAN, delta=ROI_DELTA):
     arr = _ke_array(img)
-    x0, y0, x1, y1 = kotak_bercak(arr.shape[1], arr.shape[0])
-    arr[y0:y1, x0:x1] = arr[y0:y1, x0:x1] + ROI_DELTA
+    x0, y0, x1, y1 = kotak_bercak(arr.shape[1], arr.shape[0], posisi, ukuran)
+    arr[y0:y1, x0:x1] = arr[y0:y1, x0:x1] + delta
     return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
 
 
-def ubah_kecerahan_kontras(img, paket):
-    arr = _ke_array(img) + KECERAHAN_DELTA
+def ubah_kecerahan_kontras(img, paket, delta=KECERAHAN_DELTA, regangkan=True):
+    """Semua piksel ditambah delta; bila regangkan=True, kontras lalu diregangkan ke 0-255."""
+    arr = _ke_array(img) + delta
     arr = np.clip(arr, 0, 255)
     lo, hi = arr.min(), arr.max()
-    if hi > lo:
+    if regangkan and hi > lo:
         arr = (arr - lo) * 255 // (hi - lo)   # contrast stretching
     return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
 
 
-def potong_tepi(img, paket):
-    p = POTONG_PIKSEL
+def potong_tepi(img, paket, atas=POTONG_PIKSEL, bawah=POTONG_PIKSEL, kiri=POTONG_PIKSEL, kanan=POTONG_PIKSEL):
+    """Membuang sejumlah piksel dari setiap sisi citra."""
     lebar, tinggi = img.size
-    return _simpan_jpeg(img.crop((p, p, lebar - p, tinggi - p)), img, paket)
+    return _simpan_jpeg(img.crop((kiri, atas, lebar - kanan, tinggi - bawah)), img, paket)
 
 
-def kompresi_ulang_jpeg(img, paket):
-    """Citra dikompres ulang sebagai JPEG kualitas JPEG_KUALITAS, lalu paket yang sama disisipkan kembali."""
+def kompresi_ulang_jpeg(img, paket, kualitas=JPEG_KUALITAS):
+    """Citra dikompres ulang sebagai JPEG dengan kualitas tertentu, lalu paket yang sama disisipkan kembali."""
     buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=JPEG_KUALITAS)
+    img.save(buf, format="JPEG", quality=kualitas)
     return citra.sisipkan_paket(buf.getvalue(), paket)
 
 

@@ -152,46 +152,72 @@ def _ribu(n):
     return f"{n:,}"
 
 
-def uraikan_gangguan(jenis, r):
+def rencana_citra_en(jenis, e):
+    """Kalimat rencana manipulasi citra dari parameter yang benar-benar dipakai (dict e)."""
+    if jenis == "Perubahan satu piksel":
+        return (f"The pixel at x = {e['x']}, y = {e['y']} is made {e['delta']} intensity levels brighter "
+                f"(darker if it is already too bright), out of 256 levels.")
+    if jenis == "Penambahan objek (bercak) pada area paru":
+        arah = "brighter" if e["delta"] > 0 else "darker"
+        return (f"A box of {e['ukuran'][0]:.0%} × {e['ukuran'][1]:.0%} of the image, starting "
+                f"{e['posisi'][0]:.0%} from the left and {e['posisi'][1]:.0%} from the top, "
+                f"is made {abs(e['delta'])} intensity levels {arah}.")
+    if jenis == "Perubahan kecerahan dan kontras":
+        arah = "brighter" if e["delta"] >= 0 else "darker"
+        teks = f"Every pixel is made {abs(e['delta'])} levels {arah}"
+        return teks + (", then the contrast is stretched back to the full 0 to 255 range."
+                       if e["regangkan"] else "; the contrast is not stretched.")
+    if jenis == "Pemotongan (cropping)":
+        return (f"Pixels cut away: top {e['atas']}, bottom {e['bawah']}, left {e['kiri']}, "
+                f"right {e['kanan']}.")
+    if jenis == "Kompresi ulang JPEG":
+        return f"The image is saved again as JPEG with quality {e['kualitas']}; no pixel is changed on purpose."
+    return RENCANA_EN.get(jenis, "")
+
+
+def uraikan_gangguan(jenis, r, sesuai_uji=True):
     """Mengubah angka dari proses.rincian_gangguan() menjadi baris keterangan (label, isi) berbahasa Inggris.
 
+    sesuai_uji: True bila besar gangguan sama dengan nilai pengujian fungsional.
     Mengembalikan dict {baris: [(label, isi)], catatan: str atau None, kelompok: str}.
     """
     n_total = r["lebar"] * r["tinggi"]
+    e = r["param"]
     ukuran = f"{r['byte_asal']:,} → {r['byte_uji']:,} bytes ({r['byte_uji'] - r['byte_asal']:+,})"
-    baris = [("Planned change", RENCANA_EN.get(jenis, ""))]
     catatan = None
 
     if r["kelompok"] == "tanpa":
-        baris += [("Where", "Nowhere"),
-                  ("Pixels that differ from the original", f"0 of {_ribu(n_total)}"),
-                  ("File", "identical byte for byte" if r["berkas_sama"] else ukuran)]
+        baris = [("Planned change", RENCANA_EN["tanpa"]), ("Where", "Nowhere"),
+                 ("Pixels that differ from the original", f"0 of {_ribu(n_total)}"),
+                 ("File", "identical byte for byte" if r["berkas_sama"] else ukuran)]
         return {"baris": baris, "catatan": None, "kelompok": "tanpa"}
 
     if r["kelompok"] == "citra":
-        x0y0 = r["sasaran"]
+        baris = [("Planned change", rencana_citra_en(jenis, e)),
+                 ("Settings", "same values as the functional testing" if sesuai_uji
+                  else "set by the user on this page (differs from the functional testing)")]
         if jenis == "Perubahan satu piksel":
             t = r["titik"]
-            baris.append(("Where", f"Pixel at x = {t['x']}, y = {t['y']} (centre of the image), "
-                                   f"marked with a yellow circle"))
-            baris.append(("How much", f"Planned: {_P['satu_piksel_delta']} levels. Value of that pixel in the "
-                                      f"received file: {t['sebelum']} → {t['sesudah']} "
-                                      f"({t['sesudah'] - t['sebelum']:+d} levels)"))
+            baris.append(("Where", f"Pixel at x = {t['x']}, y = {t['y']}, marked with a yellow circle"))
+            baris.append(("How much", f"Planned: {e['delta']} levels. Value of that pixel in the received "
+                                      f"file: {t['sebelum']} → {t['sesudah']} ({t['sesudah'] - t['sebelum']:+d} levels)"))
             if t["sesudah"] == t["sebelum"]:
                 catatan = ("JPEG compression absorbed the planned change at this pixel, so the target pixel "
                            "looks the same. Saving the image as a new JPEG file still rewrote the compressed "
-                           "data, so other pixels changed slightly and the file hash is different.")
+                           "data, so other pixels changed slightly and the file hash is different. "
+                           "Try a bigger pixel change to make it survive the compression.")
             else:
                 catatan = "One pixel is too small to see in the full image; compare the two zoomed views."
         elif jenis == "Penambahan objek (bercak) pada area paru":
-            x0, y0, x1, y1 = x0y0
+            x0, y0, x1, y1 = r["sasaran"]
             n = (x1 - x0) * (y1 - y0)
             baris.append(("Where", f"Box x = {x0} to {x1 - 1}, y = {y0} to {y1 - 1}: {x1 - x0} × {y1 - y0} = "
                                    f"{_ribu(n)} pixels ({100 * n / n_total:.1f}% of the image), marked with a "
                                    f"yellow box"))
-            baris.append(("How much", f"+{_P['roi_delta']} intensity levels inside the box"))
+            baris.append(("How much", f"{e['delta']:+d} intensity levels inside the box"))
         elif jenis == "Pemotongan (cropping)":
-            baris.append(("Where", f"A {_P['potong_piksel']}-pixel strip on every edge (shown in red)"))
+            baris.append(("Where", f"Top {e['atas']}, bottom {e['bawah']}, left {e['kiri']}, right {e['kanan']} "
+                                   f"pixels from the edges (shown in red)"))
             baris.append(("How much", f"{r['lebar']} × {r['tinggi']} → {r['lebar_uji']} × {r['tinggi_uji']} "
                                       f"pixels: {_ribu(r['piksel_dibuang'])} pixels removed "
                                       f"({100 * r['piksel_dibuang'] / n_total:.2f}% of the image)"))
@@ -201,7 +227,7 @@ def uraikan_gangguan(jenis, r):
                 baris.append(("How much", f"Mean intensity {r['rata_sebelum']:.1f} → {r['rata_sesudah']:.1f} "
                                           f"({r['rata_sesudah'] - r['rata_sebelum']:+.1f} levels)"))
             else:
-                baris.append(("How much", f"JPEG quality {_P['jpeg_kualitas']}; the original file keeps its own "
+                baris.append(("How much", f"JPEG quality {e['kualitas']}; the original file keeps its own "
                                           f"compression settings"))
         if r["piksel_beda"] is not None:
             bagian = " (in the part that remains)" if r["piksel_dibuang"] else ""
@@ -214,9 +240,10 @@ def uraikan_gangguan(jenis, r):
         return {"baris": baris, "catatan": catatan, "kelompok": "citra"}
 
     # manipulasi tanda tangan: piksel tidak disentuh, perubahan ada di paket
-    baris.append(("Where", "Signature package in the APP15 metadata segment"))
-    baris.append(("Image pixels", f"unchanged ({_ribu(r['piksel_beda'] or 0)} pixels differ)"))
-    baris.append(("Packages in the file", f"{r['paket_uji_n']} (signed file: {r['paket_asal_n']})"))
+    baris = [("Planned change", RENCANA_EN.get(jenis, "")),
+             ("Where", "Signature package in the APP15 metadata segment"),
+             ("Image pixels", f"unchanged ({_ribu(r['piksel_beda'] or 0)} pixels differ)"),
+             ("Packages in the file", f"{r['paket_uji_n']} (signed file: {r['paket_asal_n']})")]
     ubah = []
     if r["paket_uji_n"] == 0:
         ubah.append(f"package of {_ribu(r['paket_byte'])} bytes removed")
@@ -450,10 +477,24 @@ def verifikasi():
         lain = [c for c in s["citra"] if c["id"] != dipilih["id"]
                 and c["info"]["kombinasi"] == dipilih["info"]["kombinasi"]]
         data_lain = lain[-1]["file"] if lain else None
-        if jenis.startswith("Penukaran") and data_lain is None:
+        parameter, sesuai_uji = None, True
+        if jenis in proses.MANIPULASI_CITRA:
+            # besar gangguan yang diatur pengguna; isian kosong = nilai pengujian fungsional
+            try:
+                parameter = proses.baca_parameter(jenis, request.form, dipilih["info"]["lebar"],
+                                                  dipilih["info"]["tinggi"])
+            except ValueError as e:
+                pesan = str(e)
+            else:
+                lebar, tinggi = dipilih["info"]["lebar"], dipilih["info"]["tinggi"]
+                sesuai_uji = (proses.parameter_efektif(jenis, parameter, lebar, tinggi)
+                              == proses.parameter_efektif(jenis, None, lebar, tinggi))
+        if pesan:
+            pass
+        elif jenis.startswith("Penukaran") and data_lain is None:
             pesan = "Package swap needs at least two images signed with the same combination."
         else:
-            data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain)
+            data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain, parameter)
             img_uji = proses.buka_citra(data_uji)
             hasil = ringkas_verifikasi(proses.verifikasi_citra(img_uji, kunci_publik_sesi(s)))
             # sisi pengirim: hash citra asli (dihitung saat penandatanganan)
@@ -466,14 +507,18 @@ def verifikasi():
             s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
             s["uji_asal"] = dipilih["file"]      # berkas bertanda tangan sebelum gangguan
             s["uji_jenis"] = jenis
+            s["uji_param"] = parameter
             # bagian mana yang diganggu dan seberapa banyak (tabel di bawah hasil verifikasi)
-            hasil["rincian"] = uraikan_gangguan(jenis, proses.rincian_gangguan(jenis, dipilih["file"], data_uji))
+            hasil["rincian"] = uraikan_gangguan(
+                jenis, proses.rincian_gangguan(jenis, dipilih["file"], data_uji, parameter), sesuai_uji)
             if hasil["cek_ms"] is not None:    # hanya bila kedua tanda tangan benar-benar diperiksa
                 s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["cek_ms"],
                                      "verif_total_ms": hasil["waktu_ms"], "hanya_verifikasi": True})
     return render_template("verifikasi.html", hasil=hasil, dipilih=dipilih, pesan=pesan,
                            m_citra=proses.MANIPULASI_CITRA, m_ttd=proses.MANIPULASI_TANDA_TANGAN,
-                           daftar=s["citra"], waktu=time.time(), jenis=jenis, rencana=RENCANA_EN)
+                           daftar=s["citra"], waktu=time.time(), jenis=jenis, rencana=RENCANA_EN,
+                           isian=request.form if request.method == "POST" else {},
+                           bawaan=proses.PARAMETER_MANIPULASI)
 
 
 @app.route("/gangguan/<bagian>")
@@ -487,14 +532,14 @@ def gambar_gangguan(bagian):
     s = sesi()
     if not s.get("uji") or not s.get("uji_asal"):
         abort(404)
-    jenis, asal, uji = s.get("uji_jenis"), s["uji_asal"], s["uji"]
+    jenis, asal, uji, param = s.get("uji_jenis"), s["uji_asal"], s["uji"], s.get("uji_param")
     try:
         if bagian == "ditandai":
-            data = proses.pratinjau_ditandai(jenis, uji)
+            data = proses.pratinjau_ditandai(jenis, uji, param)
         elif bagian == "peta":
-            data = proses.peta_beda(jenis, asal, uji)
+            data = proses.peta_beda(jenis, asal, uji, param)
         elif bagian in ("zoom_asal", "zoom_uji"):
-            data = proses.zoom(jenis, asal, uji, bagian.split("_")[1])[0]
+            data = proses.zoom(jenis, asal, uji, bagian.split("_")[1], param)[0]
         else:
             abort(404)
     except Exception:

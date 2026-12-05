@@ -24,7 +24,7 @@
         <label for="citra" class="form-label">1. Select sent image</label>
         <select class="form-select" id="citra" name="citra">
         {% for c in daftar|reverse %}
-          <option value="{{ c.id }}" {% if (dipilih and dipilih.id == c.id) or (not dipilih and loop.first) %}selected{% endif %}>
+          <option value="{{ c.id }}" data-lebar="{{ c.info.lebar }}" data-tinggi="{{ c.info.tinggi }}" {% if (dipilih and dipilih.id == c.id) or (not dipilih and loop.first) %}selected{% endif %}>
             {{ c.info.nama }} · {{ KOMBINASI[c.info.kombinasi].label }} · {{ c.info.waktu }}</option>
         {% endfor %}
         </select>
@@ -44,6 +44,70 @@
       <div class="col-lg-10 order-lg-last">
         <div class="rencana-gangguan" id="rencana-gangguan" aria-live="polite">
           <i class="bi bi-info-circle me-1"></i><span id="rencana-teks">{{ rencana[jenis] if jenis in rencana else rencana['tanpa'] }}</span>
+        </div>
+
+        {# Pengaturan besar gangguan. Nilai awal = nilai pengujian fungsional (manipulasi.py). #}
+        {% macro isi(nama, bawaan_nilai) %}{{ isian.get(nama, bawaan_nilai) if isian else bawaan_nilai }}{% endmacro %}
+        <div class="atur-gangguan" data-jenis="Perubahan satu piksel" hidden>
+          <div class="atur-judul">Set the single pixel change</div>
+          <div class="row g-2">
+            <div class="col-sm-4"><label class="form-label small" for="px_x">Pixel x (empty = centre)</label>
+              <input class="form-control form-control-sm" type="number" min="0" id="px_x" name="px_x" value="{{ isian.get('px_x', '') if isian else '' }}"></div>
+            <div class="col-sm-4"><label class="form-label small" for="px_y">Pixel y (empty = centre)</label>
+              <input class="form-control form-control-sm" type="number" min="0" id="px_y" name="px_y" value="{{ isian.get('px_y', '') if isian else '' }}"></div>
+            <div class="col-sm-4"><label class="form-label small" for="px_delta">Change (1 to 255 levels)</label>
+              <input class="form-control form-control-sm" type="number" min="1" max="255" id="px_delta" name="px_delta" data-bawaan="{{ bawaan.satu_piksel_delta }}" value="{{ isi('px_delta', bawaan.satu_piksel_delta) }}"></div>
+          </div>
+        </div>
+        <div class="atur-gangguan" data-jenis="Penambahan objek (bercak) pada area paru" hidden>
+          <div class="atur-judul">Set the added spot</div>
+          <div class="row g-2">
+            <div class="col-6 col-md"><label class="form-label small" for="sp_kiri">From left (%)</label>
+              <input class="form-control form-control-sm" type="number" min="0" max="99" step="0.1" id="sp_kiri" name="sp_kiri" data-bawaan="{{ (bawaan.roi_posisi[0] * 100)|round(1) }}" value="{{ isi('sp_kiri', (bawaan.roi_posisi[0] * 100)|round(1)) }}"></div>
+            <div class="col-6 col-md"><label class="form-label small" for="sp_atas">From top (%)</label>
+              <input class="form-control form-control-sm" type="number" min="0" max="99" step="0.1" id="sp_atas" name="sp_atas" data-bawaan="{{ (bawaan.roi_posisi[1] * 100)|round(1) }}" value="{{ isi('sp_atas', (bawaan.roi_posisi[1] * 100)|round(1)) }}"></div>
+            <div class="col-6 col-md"><label class="form-label small" for="sp_lebar">Width (%)</label>
+              <input class="form-control form-control-sm" type="number" min="0.1" max="100" step="0.1" id="sp_lebar" name="sp_lebar" data-bawaan="{{ (bawaan.roi_ukuran[0] * 100)|round(1) }}" value="{{ isi('sp_lebar', (bawaan.roi_ukuran[0] * 100)|round(1)) }}"></div>
+            <div class="col-6 col-md"><label class="form-label small" for="sp_tinggi">Height (%)</label>
+              <input class="form-control form-control-sm" type="number" min="0.1" max="100" step="0.1" id="sp_tinggi" name="sp_tinggi" data-bawaan="{{ (bawaan.roi_ukuran[1] * 100)|round(1) }}" value="{{ isi('sp_tinggi', (bawaan.roi_ukuran[1] * 100)|round(1)) }}"></div>
+            <div class="col-12 col-md"><label class="form-label small" for="sp_delta">Brightness (−255 to 255)</label>
+              <input class="form-control form-control-sm" type="number" min="-255" max="255" id="sp_delta" name="sp_delta" data-bawaan="{{ bawaan.roi_delta }}" value="{{ isi('sp_delta', bawaan.roi_delta) }}"></div>
+          </div>
+        </div>
+        <div class="atur-gangguan" data-jenis="Perubahan kecerahan dan kontras" hidden>
+          <div class="atur-judul">Set the brightness and contrast change</div>
+          <div class="row g-2 align-items-end">
+            <div class="col-sm-5"><label class="form-label small" for="kc_delta">Brightness (−255 to 255 levels)</label>
+              <input class="form-control form-control-sm" type="number" min="-255" max="255" id="kc_delta" name="kc_delta" data-bawaan="{{ bawaan.kecerahan_delta }}" value="{{ isi('kc_delta', bawaan.kecerahan_delta) }}"></div>
+            <div class="col-sm-7">
+              <input type="hidden" name="kc_regang_ada" value="1">
+              <div class="form-check mb-1">
+                <input class="form-check-input" type="checkbox" id="kc_regang" name="kc_regang" value="1" data-bawaan="1"
+                  {{ 'checked' if (not isian or isian.get('kc_regang')) }}>
+                <label class="form-check-label small" for="kc_regang">Then stretch the contrast to 0–255</label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="atur-gangguan" data-jenis="Pemotongan (cropping)" hidden>
+          <div class="atur-judul">Set how many pixels are cut from each edge</div>
+          <div class="row g-2">
+            {% for nama, label in [('cr_atas', 'Top'), ('cr_bawah', 'Bottom'), ('cr_kiri', 'Left'), ('cr_kanan', 'Right')] %}
+            <div class="col-6 col-md-3"><label class="form-label small" for="{{ nama }}">{{ label }} (pixels)</label>
+              <input class="form-control form-control-sm" type="number" min="0" id="{{ nama }}" name="{{ nama }}" data-bawaan="{{ bawaan.potong_piksel }}" value="{{ isi(nama, bawaan.potong_piksel) }}"></div>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="atur-gangguan" data-jenis="Kompresi ulang JPEG" hidden>
+          <div class="atur-judul">Set the JPEG recompression</div>
+          <div class="row g-2">
+            <div class="col-sm-5"><label class="form-label small" for="jp_kualitas">JPEG quality (1 to 95)</label>
+              <input class="form-control form-control-sm" type="number" min="1" max="95" id="jp_kualitas" name="jp_kualitas" data-bawaan="{{ bawaan.jpeg_kualitas }}" value="{{ isi('jp_kualitas', bawaan.jpeg_kualitas) }}"></div>
+          </div>
+        </div>
+        <div class="atur-catatan small text-muted-custom mt-2" id="atur-catatan" hidden>
+          The starting values are the ones used in the functional testing.
+          <button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="atur-reset">Reset to these values</button>
         </div>
       </div>
       <div class="col-lg-2 d-grid">
@@ -236,10 +300,47 @@
     var rencana = {{ rencana|tojson }};
     var pilih = document.getElementById("manipulasi");
     var teks = document.getElementById("rencana-teks");
+    var citraPilih = document.getElementById("citra");
+    var catatan = document.getElementById("atur-catatan");
     if (!pilih || !teks) return;
-    pilih.addEventListener("change", function () {
-      teks.textContent = rencana[pilih.value] || "";
+    var blok = document.querySelectorAll(".atur-gangguan");
+
+    // tampilkan pengaturan yang sesuai dengan jenis gangguan; pengaturan lain disembunyikan
+    function perbarui() {
+      var ada = false;
+      blok.forEach(function (b) {
+        var cocok = b.dataset.jenis === pilih.value;
+        b.hidden = !cocok;
+        b.querySelectorAll("input").forEach(function (i) { i.disabled = !cocok; });
+        ada = ada || cocok;
+      });
+      // untuk manipulasi citra, kalimat kuning = nilai pengujian; nilai yang dipakai = isian di bawahnya
+      teks.textContent = (ada ? "In the functional testing: " : "") + (rencana[pilih.value] || "");
+      if (catatan) catatan.hidden = !ada;
+    }
+
+    // batas koordinat piksel mengikuti ukuran citra yang dipilih
+    function ukuranCitra() {
+      var o = citraPilih && citraPilih.selectedOptions[0];
+      if (!o) return;
+      var w = parseInt(o.dataset.lebar, 10), h = parseInt(o.dataset.tinggi, 10);
+      var x = document.getElementById("px_x"), y = document.getElementById("px_y");
+      if (x) { x.max = w - 1; x.placeholder = "centre: " + Math.floor(w / 2) + " (0 to " + (w - 1) + ")"; }
+      if (y) { y.max = h - 1; y.placeholder = "centre: " + Math.floor(h / 2) + " (0 to " + (h - 1) + ")"; }
+    }
+
+    document.getElementById("atur-reset").addEventListener("click", function () {
+      blok.forEach(function (b) {
+        b.querySelectorAll("input").forEach(function (i) {
+          if (i.type === "checkbox") i.checked = true;
+          else if (i.type !== "hidden") i.value = i.dataset.bawaan || "";
+        });
+      });
     });
+    pilih.addEventListener("change", perbarui);
+    if (citraPilih) citraPilih.addEventListener("change", ukuranCitra);
+    perbarui();
+    ukuranCitra();
   })();
 </script>
 {% endblock %}
