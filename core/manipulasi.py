@@ -26,7 +26,10 @@ from PIL import Image
 from . import citra, hybrid
 
 # ---------- Parameter (tetap) ----------
-SATU_PIKSEL_DELTA = 10          # perubahan intensitas 1 piksel (dari 256 tingkat)
+SATU_PIKSEL_DELTA = 30          # perubahan intensitas 1 piksel (dari 256 tingkat).
+# Semula 10, dinaikkan menjadi 30 (5 Desember 2026): dengan 10, kompresi JPEG menghapus perubahan
+# piksel sasaran pada sebagian besar citra sampel, sehingga yang terdeteksi hanyalah penyimpanan
+# ulang berkas. Hasil pengecekan ada di cek_satu_piksel.py.
 ROI_POSISI = (0.30, 0.40)       # posisi kiri-atas ROI relatif terhadap lebar, tinggi (area paru)
 ROI_UKURAN = (0.10, 0.10)       # ukuran ROI relatif terhadap lebar, tinggi
 ROI_DELTA = 60                  # penambahan intensitas untuk "bercak"
