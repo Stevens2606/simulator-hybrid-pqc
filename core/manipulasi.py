@@ -174,3 +174,67 @@ MANIPULASI_TANDA_TANGAN = {
     "Penandatanganan ulang dengan kunci penyerang": tandatangani_ulang_kunci_penyerang,
     "Penambahan paket kedua": tambah_paket_kedua,
 }
+
+
+# ---------- Uraian manipulasi (untuk keterangan di halaman Status and Verification) ----------
+# Hanya menjelaskan APA yang dilakukan setiap manipulasi, memakai parameter yang sama dengan fungsi
+# di atas. Tidak dipakai oleh pengujian dan tidak memengaruhi hasil verifikasi.
+
+_SIMPAN_ULANG = ("then the image was saved again as JPEG with the original quantization tables "
+                 "and the same signature package was put back")
+
+
+def uraikan(jenis, lebar, tinggi):
+    """Penjelasan satu manipulasi dalam kalimat biasa (Bahasa Inggris, sesuai antarmuka).
+
+    Mengembalikan dict: teks (kalimat), titik (x, y) yang diubah atau None,
+    area (x0, y0, x1, y1) yang diubah atau None (x1, y1 tidak termasuk).
+    """
+    if jenis in (None, "", "tanpa"):
+        return {"teks": "Nothing was changed in transit.", "titik": None, "area": None}
+    if jenis == "Perubahan satu piksel":
+        x, y = lebar // 2, tinggi // 2
+        return {"teks": (f"The pixel at the centre of the image (x = {x}, y = {y}) was changed by "
+                         f"{SATU_PIKSEL_DELTA} intensity levels out of 256, {_SIMPAN_ULANG}. Saving as JPEG "
+                         f"spreads this small change to nearby pixels and causes tiny rounding changes "
+                         f"elsewhere, so the value of that exact pixel may end up almost the same."),
+                "titik": (x, y), "area": None}
+    if jenis == "Penambahan objek (bercak) pada area paru":
+        x0, y0 = int(lebar * ROI_POSISI[0]), int(tinggi * ROI_POSISI[1])
+        x1, y1 = x0 + max(1, int(lebar * ROI_UKURAN[0])), y0 + max(1, int(tinggi * ROI_UKURAN[1]))
+        return {"teks": (f"A bright patch was added in the lung area: pixels in x {x0}\u2013{x1 - 1}, "
+                         f"y {y0}\u2013{y1 - 1} were made {ROI_DELTA} levels brighter, {_SIMPAN_ULANG}."),
+                "titik": None, "area": (x0, y0, x1, y1)}
+    if jenis == "Perubahan kecerahan dan kontras":
+        return {"teks": (f"All pixels were made {KECERAHAN_DELTA} levels brighter and the contrast was "
+                         f"stretched to the full range 0\u2013255, {_SIMPAN_ULANG}."),
+                "titik": None, "area": None}
+    if jenis == "Pemotongan (cropping)":
+        p = POTONG_PIKSEL
+        return {"teks": (f"{p} pixels were cut from every edge, so the image size becomes "
+                         f"{lebar - 2 * p} \u00d7 {tinggi - 2 * p} pixels, {_SIMPAN_ULANG}."),
+                "titik": None, "area": None}
+    if jenis == "Kompresi ulang JPEG":
+        return {"teks": (f"The image was compressed again as JPEG with quality {JPEG_KUALITAS} without "
+                         f"changing any pixel on purpose, then the same signature package was put back."),
+                "titik": None, "area": None}
+    teks = {
+        "Penghapusan paket": "The signature package was removed from the file. The image was not changed.",
+        "Perubahan isi paket": ("One byte in the middle of \u03c3\u2081 (ECDSA) and one byte in the middle "
+                                "of \u03c3\u2082 (post-quantum) were changed. The image was not changed."),
+        "Penukaran paket dari citra lain": ("The signature package was replaced with the package of another "
+                                            "image signed with the same combination. The image was not changed."),
+        "Pemalsuan sebagian (ECDSA dirusak)": ("One byte in the middle of \u03c3\u2081 (ECDSA) was changed; "
+                                               "\u03c3\u2082 was left as it is. The image was not changed."),
+        "Pemalsuan sebagian (pasca-kuantum dirusak)": ("One byte in the middle of \u03c3\u2082 (post-quantum) "
+                                                       "was changed; \u03c3\u2081 was left as it is. "
+                                                       "The image was not changed."),
+        "Penandatanganan ulang dengan kunci penyerang": ("An attacker computed the correct hash of the file and "
+                                                         "signed it again with the attacker's own keys. "
+                                                         "The image was not changed."),
+        "Penambahan paket kedua": ("A second copy of the signature package was added to the file. "
+                                   "The image was not changed."),
+    }
+    if jenis in teks:
+        return {"teks": teks[jenis], "titik": None, "area": None}
+    raise ValueError(f"Jenis manipulasi tidak dikenal: {jenis}")

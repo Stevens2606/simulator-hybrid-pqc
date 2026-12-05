@@ -337,6 +337,8 @@ def verifikasi():
             hasil["ada_paket"] = proses.ada_paket(img_uji)
             hasil["manipulasi"] = "None" if jenis == "tanpa" else MANIPULASI_EN.get(jenis, jenis)
             hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
+            # keterangan apa yang berubah, dihitung dari berkas pengirim vs berkas penerima
+            hasil["perubahan"] = proses.jelaskan_perubahan(jenis, dipilih["file"], data_uji)
             s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
             if hasil["cek_ms"] is not None:    # hanya bila kedua tanda tangan benar-benar diperiksa
                 s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["cek_ms"],

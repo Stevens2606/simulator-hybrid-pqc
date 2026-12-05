@@ -16,6 +16,7 @@ hash di dalam paket hanya dipakai untuk keterangan penyebab kegagalan.
 import io
 import time
 
+import numpy as np
 from cryptography.hazmat.primitives import serialization
 from PIL import Image
 
@@ -241,6 +242,164 @@ def buat_citra_uji(jenis, data_bertanda, data_lain=None):
         paket_lain = citra.baca_paket(citra.buka_citra(data_lain)) if data_lain else None
         return manipulasi.MANIPULASI_TANDA_TANGAN[jenis](img, paket, paket_citra_lain=paket_lain)
     raise ValueError(f"Jenis manipulasi tidak dikenal: {jenis}")
+
+
+# ---------------------------------------------------------------- keterangan perubahan (bukti manipulasi)
+# Dipakai halaman Status and Verification agar pengguna tahu APA yang berubah, bukan hanya statusnya.
+# Semua angka dihitung dengan membandingkan berkas pengirim dan berkas penerima. Hanya untuk
+# keterangan: status VALID / TIDAK VALID tetap ditentukan oleh verifikasi_citra().
+
+BATAS_PERUBAHAN_BESAR = 20      # selisih intensitas (dari 256 tingkat) yang dianggap perubahan besar
+
+
+def _ribuan(n):
+    return f"{n:,}"                 # format angka Inggris (antarmuka berbahasa Inggris), mis. 2,420
+
+
+def _piksel(data):
+    """Nilai intensitas piksel (0-255) sebagai array 2 dimensi."""
+    img = Image.open(io.BytesIO(data))
+    return np.asarray(img.convert("L"), dtype=np.int16)
+
+
+def _paket_terurai(data):
+    """(jumlah paket, isi paket pertama yang terurai atau None)."""
+    daftar = citra.baca_semua_paket(data)
+    if not daftar:
+        return 0, None
+    try:
+        return len(daftar), citra.urai_paket(daftar[0])
+    except ValueError:
+        return len(daftar), None
+
+
+def _beda_tanda_tangan(nama, a, b):
+    """Kalimat perbandingan satu tanda tangan (sigma1 atau sigma2)."""
+    if a == b:
+        return f"{nama}: unchanged ({_ribuan(len(a))} bytes)."
+    if len(a) == len(b):
+        posisi = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+        if len(posisi) <= 4:
+            daftar = ", ".join(f"byte {i + 1} ({a[i]:02X} \u2192 {b[i]:02X})" for i in posisi)
+            return f"{nama}: {len(posisi)} of {_ribuan(len(a))} bytes changed: {daftar}."
+        return f"{nama}: completely different ({_ribuan(len(posisi))} of {_ribuan(len(a))} bytes differ)."
+    return f"{nama}: completely different ({_ribuan(len(a))} \u2192 {_ribuan(len(b))} bytes)."
+
+
+def jelaskan_perubahan(jenis, data_kirim, data_terima):
+    """Keterangan perubahan dari berkas pengirim ke berkas penerima.
+
+    jenis       : nama manipulasi (atau "tanpa"), hanya untuk kalimat "apa yang dilakukan"
+    data_kirim  : byte berkas JPEG bertanda tangan yang dikirim
+    data_terima : byte berkas yang diterima (hasil manipulasi atau apa adanya)
+    Mengembalikan dict: tindakan (kalimat), kesimpulan (kalimat), terukur (daftar kalimat).
+    """
+    lebar, tinggi = citra.buka_citra(data_kirim).size
+    uraian = manipulasi.uraikan(jenis, lebar, tinggi)
+    terukur = []
+
+    if data_kirim == data_terima:
+        return {"tindakan": uraian["teks"],
+                "kesimpulan": "Nothing changed: the received file is exactly the same as the signed file.",
+                "terukur": [f"The received file is byte-for-byte identical to the signed file "
+                            f"({_ribuan(len(data_kirim))} bytes)."]}
+
+    # 1. berkas
+    terukur.append(f"File size: {_ribuan(len(data_kirim))} \u2192 {_ribuan(len(data_terima))} bytes.")
+    isi_sama = citra.cabut_paket(data_kirim) == citra.cabut_paket(data_terima)
+    terukur.append("File content outside the signature package: "
+                   + ("unchanged (the hash is computed from this part)." if isi_sama
+                      else "changed, so the recomputed hash is different."))
+
+    # 2. piksel
+    piksel_berubah, ada_besar = 0, False
+    a, b = _piksel(data_kirim), _piksel(data_terima)
+    if a.shape != b.shape:
+        terukur.append(f"Image size: {a.shape[1]} \u00d7 {a.shape[0]} \u2192 {b.shape[1]} \u00d7 {b.shape[0]} "
+                       f"pixels (the image was cut, so pixels cannot be compared one by one).")
+        piksel_berubah, ada_besar = -1, True
+    else:
+        d = np.abs(a - b)
+        piksel_berubah = int(np.count_nonzero(d))
+        if piksel_berubah == 0:
+            terukur.append("Pixels: none changed (the image is identical).")
+        else:
+            persen = 100.0 * piksel_berubah / d.size
+            y, x = np.unravel_index(int(np.argmax(d)), d.shape)
+            terukur.append(f"Pixels changed: {_ribuan(piksel_berubah)} of {_ribuan(d.size)} ({persen:.2f}%).")
+            terukur.append(f"Largest change: {int(d[y, x])} levels at (x = {x}, y = {y}): "
+                           f"{int(a[y, x])} \u2192 {int(b[y, x])}.")
+            besar = d >= BATAS_PERUBAHAN_BESAR
+            n_besar = int(np.count_nonzero(besar))
+            if n_besar:
+                ys, xs = np.nonzero(besar)
+                terukur.append(f"Large changes (\u2265 {BATAS_PERUBAHAN_BESAR} levels): {_ribuan(n_besar)} pixels, "
+                               f"in the area x {xs.min()}\u2013{xs.max()}, y {ys.min()}\u2013{ys.max()}.")
+                ada_besar = True
+            else:
+                terukur.append(f"No large change: every change is below {BATAS_PERUBAHAN_BESAR} levels "
+                               f"(out of 256), too small to see.")
+            terukur.append(f"Average brightness: {a.mean():.1f} \u2192 {b.mean():.1f}.")
+            if uraian["titik"]:
+                tx, ty = uraian["titik"]
+                terukur.append(f"At the changed pixel (x = {tx}, y = {ty}): "
+                               f"{int(a[ty, tx])} \u2192 {int(b[ty, tx])} after saving as JPEG.")
+                sekitar = d[max(0, ty - 8):ty + 8, max(0, tx - 8):tx + 8]
+                terukur.append(f"Around that pixel (16 \u00d7 16 pixels): {int(np.count_nonzero(sekitar))} "
+                               f"pixels changed, largest change {int(sekitar.max())} levels.")
+            if uraian["area"]:
+                x0, y0, x1, y1 = uraian["area"]
+                dalam = (b[y0:y1, x0:x1] - a[y0:y1, x0:x1]).mean()
+                luar = np.ones(d.shape, dtype=bool)
+                luar[y0:y1, x0:x1] = False
+                terukur.append(f"Average change inside the patch area: {dalam:+.1f} levels; "
+                               f"outside it: {(b - a)[luar].mean():+.1f} levels.")
+
+    # 3. paket tanda tangan
+    n_kirim, p_kirim = _paket_terurai(data_kirim)
+    n_terima, p_terima = _paket_terurai(data_terima)
+    paket_berubah = True
+    if n_terima == 0:
+        terukur.append(f"Signature package: removed (packages in the file: {n_kirim} \u2192 0).")
+    elif n_terima > 1:
+        terukur.append(f"Signature packages in the file: {n_kirim} \u2192 {n_terima} "
+                       f"(only one package is allowed).")
+    elif p_terima is None:
+        terukur.append("Signature package: damaged (it cannot be read).")
+    elif p_kirim is not None:
+        beda = []
+        if p_kirim.kombinasi != p_terima.kombinasi:
+            beda.append(f"Combination: {p_kirim.kombinasi} \u2192 {p_terima.kombinasi}.")
+        if p_kirim.nama_berkas != p_terima.nama_berkas:
+            beda.append(f"Original file name in the package: {p_kirim.nama_berkas} \u2192 {p_terima.nama_berkas}.")
+        if p_kirim.nilai_hash != p_terima.nilai_hash:
+            beda.append("Hash stored in the package: different (the package belongs to another file).")
+        if p_kirim.sig_ecdsa != p_terima.sig_ecdsa or p_kirim.sig_pqc != p_terima.sig_pqc:
+            if p_kirim.nilai_hash == p_terima.nilai_hash:
+                beda.append("Hash stored in the package: unchanged.")
+            beda.append(_beda_tanda_tangan("\u03c3\u2081 ECDSA", p_kirim.sig_ecdsa, p_terima.sig_ecdsa))
+            beda.append(_beda_tanda_tangan("\u03c3\u2082 post-quantum", p_kirim.sig_pqc, p_terima.sig_pqc))
+        if beda:
+            terukur.append("Signature package: changed.")
+            terukur.extend(beda)
+        else:
+            terukur.append("Signature package: unchanged (the same package was put back).")
+            paket_berubah = False
+
+    # 4. kesimpulan
+    if piksel_berubah == -1:
+        kesimpulan = "The image was cut, so its size and content changed."
+    elif piksel_berubah == 0:
+        kesimpulan = ("The image itself did not change; only the signature package was changed. "
+                      "The eye cannot see this, but the signature check can.")
+    elif ada_besar:
+        kesimpulan = "The image content was changed and the change can be seen in the measured area."
+    else:
+        kesimpulan = ("The image looks the same to the eye, but its pixel values and file bytes changed, "
+                      "so the hash and both signatures no longer match.")
+    if piksel_berubah != 0 and paket_berubah:
+        kesimpulan += " The signature package was also changed."
+    return {"tindakan": uraian["teks"], "kesimpulan": kesimpulan, "terukur": terukur}
 
 
 def pratinjau(data, sisi=520):

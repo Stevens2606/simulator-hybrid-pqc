@@ -169,6 +169,28 @@
     </div>
   </div>
 </div>
+
+<!-- WHAT WAS CHANGED: evidence for the user, computed by comparing the sent and received files -->
+{% if hasil.perubahan %}
+<div class="card mt-4">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-search text-muted-custom"></i>
+    <span>What Was Changed in Transit</span>
+  </div>
+  <div class="card-body">
+    <p class="mb-3"><b>{{ hasil.perubahan.kesimpulan }}</b></p>
+    <table class="table table-clean mb-2">
+      <tr><th style="width:24%">What was done</th><td>{{ hasil.perubahan.tindakan }}</td></tr>
+      <tr><th>Measured by the system</th><td>
+        <ul class="mb-0 ps-3">
+          {% for baris in hasil.perubahan.terukur %}<li class="num-tabular">{{ baris }}</li>{% endfor %}
+        </ul>
+      </td></tr>
+    </table>
+    <div class="small text-muted-custom">The measured values are computed by comparing the file sent by the sender with the file received by the receiver. They only explain the change; the VALID or INVALID status is decided by the two signatures (AND rule).</div>
+  </div>
+</div>
+{% endif %}
 {% endif %}
 {% endif %}
 {% endblock %}
