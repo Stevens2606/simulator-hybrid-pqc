@@ -274,8 +274,10 @@
         </div>
         <div class="small text-muted-custom mb-3">
           <span class="legend-swatch" style="background:#e02424"></span> red = pixel value differs from the original
-          (every change is shown, even 1 level; brighter red = bigger difference) ·
-          <span class="legend-swatch" style="background:#ffc400"></span> yellow = planned target
+          (every change is shown, even 1 level; brighter red = bigger difference)
+          {% if hasil.manipulasi in ('Single pixel change', 'Added spot (object) in the lung area') %}
+          · <span class="legend-swatch" style="background:#ffc400"></span> yellow = the part that was meant to be changed
+          {% endif %}
         </div>
         <div class="row g-2">
           <div class="col-6">
