@@ -167,6 +167,7 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
 
 MANIPULASI_CITRA = list(manipulasi.MANIPULASI_CITRA)                # nama 5 manipulasi citra
 MANIPULASI_TANDA_TANGAN = list(manipulasi.MANIPULASI_TANDA_TANGAN)  # nama 7 manipulasi tanda tangan
+MANIPULASI_DEMO = [manipulasi.SERANGAN_KUANTUM]                       # demo simulator, bukan pengujian
 # parameter manipulasi (nilai tetap, sama dengan pengujian fungsional) untuk keterangan di antarmuka
 PARAMETER_MANIPULASI = {
     "satu_piksel_delta": manipulasi.SATU_PIKSEL_DELTA,
@@ -231,7 +232,7 @@ def ukuran_kunci(kunci):
             "pqc_privat": _panjang_kunci(kunci.get("pqc_privat"))}
 
 
-def buat_citra_uji(jenis, data_bertanda, data_lain=None, parameter=None):
+def buat_citra_uji(jenis, data_bertanda, data_lain=None, parameter=None, kunci_ecdsa=None):
     """Membuat berkas uji dari citra bertanda tangan (halaman Status and Verification).
 
     jenis      : None/"tanpa" (tanpa gangguan), atau salah satu nama di MANIPULASI_CITRA /
@@ -239,6 +240,7 @@ def buat_citra_uji(jenis, data_bertanda, data_lain=None, parameter=None):
     data_lain  : byte berkas lain yang ditandatangani dengan kombinasi sama (untuk penukaran paket)
     parameter  : dict besar gangguan dari baca_parameter() (hanya manipulasi citra); None berarti
                  nilai tetap yang sama dengan pengujian fungsional
+    kunci_ecdsa: kunci privat ECDSA pengirim, hanya untuk simulasi serangan kuantum
     Mengembalikan byte berkas JPEG hasil manipulasi. ValueError bila jenis tidak dikenal.
     """
     if jenis in (None, "", "tanpa"):
@@ -247,6 +249,10 @@ def buat_citra_uji(jenis, data_bertanda, data_lain=None, parameter=None):
     paket = citra.baca_paket(img)
     if jenis in manipulasi.MANIPULASI_CITRA:
         return manipulasi.MANIPULASI_CITRA[jenis](img, paket, **(parameter or {}))
+    if jenis == manipulasi.SERANGAN_KUANTUM:
+        if kunci_ecdsa is None:
+            raise ValueError("Simulasi serangan kuantum membutuhkan kunci privat ECDSA pengirim")
+        return manipulasi.serangan_kunci_ecdsa_bocor(img, paket, kunci_ecdsa)
     if jenis in manipulasi.MANIPULASI_TANDA_TANGAN:
         paket_lain = citra.baca_paket(citra.buka_citra(data_lain)) if data_lain else None
         return manipulasi.MANIPULASI_TANDA_TANGAN[jenis](img, paket, paket_citra_lain=paket_lain)
@@ -406,6 +412,8 @@ def _sasaran(jenis, lebar, tinggi, parameter=None):
         return e["x"], e["y"], e["x"] + 1, e["y"] + 1
     if jenis == BERCAK:
         return manipulasi.kotak_bercak(lebar, tinggi, e["posisi"], e["ukuran"])
+    if jenis == manipulasi.SERANGAN_KUANTUM:            # penyerang menambah bercak bawaan
+        return manipulasi.kotak_bercak(lebar, tinggi)
     return None
 
 
@@ -454,6 +462,7 @@ def rincian_gangguan(jenis, data_asal, data_uji, parameter=None):
     asal, uji = _larik(data_asal), _larik(data_uji)
     tinggi, lebar = asal.shape[:2]
     r = {"kelompok": "tanpa" if jenis in (None, "", "tanpa") else
+         "kuantum" if jenis == manipulasi.SERANGAN_KUANTUM else
          ("citra" if jenis in manipulasi.MANIPULASI_CITRA else "ttd"),
          "param": parameter_efektif(jenis, parameter, lebar, tinggi),
          "lebar": lebar, "tinggi": tinggi, "lebar_uji": uji.shape[1], "tinggi_uji": uji.shape[0],

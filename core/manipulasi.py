@@ -198,3 +198,35 @@ MANIPULASI_TANDA_TANGAN = {
     "Penandatanganan ulang dengan kunci penyerang": tandatangani_ulang_kunci_penyerang,
     "Penambahan paket kedua": tambah_paket_kedua,
 }
+
+
+# ---------- Demo simulator: simulasi serangan kuantum ----------
+# BUKAN bagian pengujian fungsional (tidak dimasukkan ke MANIPULASI_TANDA_TANGAN), sehingga
+# uji_fungsional.py dan angka 6.630 pengujian di Bab IV tidak berubah. Hanya ditampilkan di
+# halaman Status and Verification untuk memperagakan peran aturan AND.
+
+SERANGAN_KUANTUM = "Simulasi serangan kuantum (kunci privat ECDSA bocor)"
+
+
+def serangan_kunci_ecdsa_bocor(img, paket, ecdsa_privat):
+    """Penyerang dianggap sudah mendapatkan kunci privat ECDSA milik pengirim.
+
+    Ini meniru hasil algoritma Shor pada komputer kuantum skala besar; di sini kunci asli dari
+    sesi simulator diberikan langsung kepada "penyerang". Langkah penyerang:
+      1. citra dipalsukan: bercak ditambahkan pada area paru (parameter sama dengan tambah_bercak),
+      2. hash citra palsu dihitung dengan benar,
+      3. sigma1 ditandatangani dengan kunci privat ECDSA ASLI (curian) -> sigma1 akan cocok,
+      4. sigma2 ditandatangani dengan kunci pasca-kuantum milik penyerang sendiri, karena kunci
+         privat pasca-kuantum pengirim tidak bisa diturunkan dari kunci publiknya.
+    Aturan AND menolak citra ini karena sigma2 tidak cocok dengan kunci publik pengirim.
+    """
+    isi = citra.urai_paket(paket)
+    data_palsu = tambah_bercak(img, None)                 # citra palsu, belum berpaket
+    nilai_hash = citra.hitung_hash(citra.buka_citra(data_palsu))
+    kunci_penyerang = hybrid.bangkitkan_kunci(isi.kombinasi)
+    kunci_penyerang["ecdsa_privat"] = ecdsa_privat        # kunci ECDSA curian
+    kunci_penyerang["ecdsa_publik"] = ecdsa_privat.public_key()
+    sig_e, sig_p = hybrid.tandatangani(nilai_hash, kunci_penyerang)
+    paket_palsu = citra.buat_paket(isi.kombinasi, isi.nama_berkas, nilai_hash, sig_e, sig_p)
+    return citra.sisipkan_paket(data_palsu, paket_palsu)
+

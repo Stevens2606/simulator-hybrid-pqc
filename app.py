@@ -111,6 +111,7 @@ MANIPULASI_EN = {
     "Pemalsuan sebagian (pasca-kuantum dirusak)": "Partial forgery (post-quantum damaged)",
     "Penandatanganan ulang dengan kunci penyerang": "Re-signing with the attacker's key",
     "Penambahan paket kedua": "Second package added",
+    "Simulasi serangan kuantum (kunci privat ECDSA bocor)": "Quantum attack simulation (ECDSA private key recovered)",
 }
 
 
@@ -143,6 +144,12 @@ RENCANA_EN = {
                                                     "new key pair of their own. Pixels are not touched.",
     "Penambahan paket kedua": "A copy of the valid package is added as a second APP15 segment. "
                               "Pixels are not touched.",
+    "Simulasi serangan kuantum (kunci privat ECDSA bocor)": (
+        "The attacker is assumed to have recovered the sender's ECDSA private key, as Shor's algorithm "
+        "would on a large quantum computer. The attacker adds a spot in the lung area, signs the new hash "
+        "with the real ECDSA key (σ1), and signs σ2 with a post-quantum key of their own, because the "
+        "sender's post-quantum private key cannot be recovered. Simulator demo only, not part of the "
+        "functional testing."),
 }
 
 _NAMA_BAGIAN = {"hash": "Hash in the package", "sig_ecdsa": "σ1 ECDSA", "sig_pqc": "σ2 post-quantum"}
@@ -238,6 +245,25 @@ def uraikan_gangguan(jenis, r, sesuai_uji=True):
                           f"{r['beda_maks']} of 255 levels; mean difference {r['beda_rata']:.2f}"))
         baris.append(("File size", ukuran))
         return {"baris": baris, "catatan": catatan, "kelompok": "citra"}
+
+    if r["kelompok"] == "kuantum":
+        x0, y0, x1, y1 = r["sasaran"]
+        n = (x1 - x0) * (y1 - y0)
+        baris = [("Planned change", RENCANA_EN.get(jenis, "")),
+                 ("Where (image)", f"Box x = {x0} to {x1 - 1}, y = {y0} to {y1 - 1}: {_ribu(n)} pixels, "
+                                   f"marked with a yellow box"),
+                 ("Pixels that differ from the original",
+                  f"{_ribu(r['piksel_beda'] or 0)} of {_ribu(n_total)}; largest difference "
+                  f"{r['beda_maks']} of 255 levels"),
+                 ("Signature package", "hash replaced by the hash of the forged image; σ1 made with the "
+                                       "sender's real ECDSA key; σ2 made with the attacker's own "
+                                       "post-quantum key"),
+                 ("File size", ukuran)]
+        catatan = ("σ1 ECDSA matches, because the attacker used the real ECDSA private key. σ2 does not "
+                   "match, because a valid post-quantum signature needs the sender's post-quantum private "
+                   "key. The AND rule therefore rejects the forged image. With ECDSA alone, this forged "
+                   "image would have been accepted as VALID.")
+        return {"baris": baris, "catatan": catatan, "kelompok": "kuantum"}
 
     # manipulasi tanda tangan: piksel tidak disentuh, perubahan ada di paket
     baris = [("Planned change", RENCANA_EN.get(jenis, "")),
@@ -471,7 +497,8 @@ def verifikasi():
     if request.method == "POST" and s["citra"]:
         dipilih = _cari_citra(s, request.form.get("citra"))
         jenis = request.form.get("manipulasi", "tanpa")
-        if jenis != "tanpa" and jenis not in proses.MANIPULASI_CITRA + proses.MANIPULASI_TANDA_TANGAN:
+        if jenis != "tanpa" and jenis not in (proses.MANIPULASI_CITRA + proses.MANIPULASI_TANDA_TANGAN
+                                              + proses.MANIPULASI_DEMO):
             abort(400)
         # citra lain dengan kombinasi yang sama, untuk manipulasi "penukaran paket"
         lain = [c for c in s["citra"] if c["id"] != dipilih["id"]
@@ -494,7 +521,11 @@ def verifikasi():
         elif jenis.startswith("Penukaran") and data_lain is None:
             pesan = "Package swap needs at least two images signed with the same combination."
         else:
-            data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain, parameter)
+            # simulasi serangan kuantum: "penyerang" diberi kunci privat ECDSA pengirim dari sesi ini
+            kunci_ecdsa = None
+            if jenis in proses.MANIPULASI_DEMO:
+                kunci_ecdsa = s["kunci"][dipilih["info"]["kombinasi"]]["ecdsa_privat"]
+            data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain, parameter, kunci_ecdsa)
             img_uji = proses.buka_citra(data_uji)
             hasil = ringkas_verifikasi(proses.verifikasi_citra(img_uji, kunci_publik_sesi(s)))
             # sisi pengirim: hash citra asli (dihitung saat penandatanganan)
@@ -516,6 +547,7 @@ def verifikasi():
                                      "verif_total_ms": hasil["waktu_ms"], "hanya_verifikasi": True})
     return render_template("verifikasi.html", hasil=hasil, dipilih=dipilih, pesan=pesan,
                            m_citra=proses.MANIPULASI_CITRA, m_ttd=proses.MANIPULASI_TANDA_TANGAN,
+                           m_demo=proses.MANIPULASI_DEMO,
                            daftar=s["citra"], waktu=time.time(), jenis=jenis, rencana=RENCANA_EN,
                            isian=request.form if request.method == "POST" else {},
                            bawaan=proses.PARAMETER_MANIPULASI)

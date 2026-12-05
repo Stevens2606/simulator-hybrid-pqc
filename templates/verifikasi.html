@@ -39,6 +39,9 @@
           <optgroup label="Signature manipulation (expected INVALID)">
             {% for nama in m_ttd %}<option value="{{ nama }}" {{ "selected" if jenis == nama }}>{{ en_manipulasi(nama) }}</option>{% endfor %}
           </optgroup>
+          <optgroup label="Quantum attack simulation (expected INVALID)">
+            {% for nama in m_demo %}<option value="{{ nama }}" {{ "selected" if jenis == nama }}>{{ en_manipulasi(nama) }}</option>{% endfor %}
+          </optgroup>
         </select>
       </div>
       <div class="col-lg-10 order-lg-last">
@@ -174,7 +177,7 @@
       </div>
       <div class="card-body d-flex flex-column">
         <div class="preview-frame mb-3">
-          {% if hasil.rincian and hasil.rincian.kelompok == 'citra' %}
+          {% if hasil.rincian and hasil.rincian.kelompok in ('citra', 'kuantum') %}
           <img class="pratinjau" src="{{ url_for('gambar_gangguan', bagian='ditandai') }}?t={{ waktu }}" alt="Received image, changed part marked">
           {% else %}
           <img class="pratinjau" src="{{ url_for('gambar', id_citra='uji') }}?t={{ waktu }}" alt="Received image">
@@ -256,7 +259,7 @@
   </div>
   <div class="card-body">
     <div class="row g-4">
-      <div class="{{ 'col-lg-6' if r.kelompok == 'citra' else 'col-12' }}">
+      <div class="{{ 'col-lg-6' if r.kelompok in ('citra', 'kuantum') else 'col-12' }}">
         <table class="table table-clean mb-3">
           {% for label, isi in r.baris %}
           <tr><th style="width:34%">{{ label }}</th><td class="num-tabular">{{ isi }}</td></tr>
@@ -266,7 +269,7 @@
         <div class="notice-box notice-info mb-0"><i class="bi bi-lightbulb mt-1"></i><div>{{ r.catatan }}</div></div>
         {% endif %}
       </div>
-      {% if r.kelompok == 'citra' %}
+      {% if r.kelompok in ('citra', 'kuantum') %}
       <div class="col-lg-6">
         <div class="fw-semibold small mb-2">Difference map (whole image)</div>
         <div class="preview-frame mb-2">
@@ -275,7 +278,7 @@
         <div class="small text-muted-custom mb-3">
           <span class="legend-swatch" style="background:#e02424"></span> red = pixel value differs from the original
           (every change is shown, even 1 level; brighter red = bigger difference)
-          {% if hasil.manipulasi in ('Single pixel change', 'Added spot (object) in the lung area') %}
+          {% if r.kelompok == 'kuantum' or hasil.manipulasi in ('Single pixel change', 'Added spot (object) in the lung area') %}
           · <span class="legend-swatch" style="background:#ffc400"></span> yellow = the part that was meant to be changed
           {% endif %}
         </div>
