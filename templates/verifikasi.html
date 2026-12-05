@@ -91,12 +91,15 @@
         </div>
         <div class="atur-gangguan" data-jenis="Pemotongan (cropping)" hidden>
           <div class="atur-judul">Set how many pixels are cut from each edge</div>
+          <div class="small mb-2" id="cr_ukuran">Image size: <b id="cr_ukuran_teks">-</b></div>
           <div class="row g-2">
             {% for nama, label in [('cr_atas', 'Top'), ('cr_bawah', 'Bottom'), ('cr_kiri', 'Left'), ('cr_kanan', 'Right')] %}
             <div class="col-6 col-md-3"><label class="form-label small" for="{{ nama }}">{{ label }} (pixels)</label>
-              <input class="form-control form-control-sm" type="number" min="0" id="{{ nama }}" name="{{ nama }}" data-bawaan="{{ bawaan.potong_piksel }}" value="{{ isi(nama, bawaan.potong_piksel) }}"></div>
+              <input class="form-control form-control-sm isian-potong" type="number" min="0" id="{{ nama }}" name="{{ nama }}" data-bawaan="{{ bawaan.potong_piksel }}" value="{{ isi(nama, bawaan.potong_piksel) }}">
+              <div class="form-text" id="{{ nama }}_maks"></div></div>
             {% endfor %}
           </div>
+          <div class="small mt-2" id="cr_sisa"></div>
         </div>
         <div class="atur-gangguan" data-jenis="Kompresi ulang JPEG" hidden>
           <div class="atur-judul">Set the JPEG recompression</div>
@@ -329,6 +332,35 @@
       if (y) { y.max = h - 1; y.placeholder = "centre: " + Math.floor(h / 2) + " (0 to " + (h - 1) + ")"; }
     }
 
+    // Cropping: batas tiap sisi dihitung dari ukuran citra yang dipilih dan isian sisi lawannya,
+    // supaya paling sedikit 16 x 16 piksel tersisa. Peramban menolak isian di atas batas ini.
+    var MIN_SISA = 16;
+    function batasPotong() {
+      var o = citraPilih && citraPilih.selectedOptions[0];
+      if (!o) return;
+      var w = parseInt(o.dataset.lebar, 10), h = parseInt(o.dataset.tinggi, 10);
+      var nilai = function (id) { return parseInt(document.getElementById(id).value, 10) || 0; };
+      var pasangan = [["cr_atas", "cr_bawah", h], ["cr_bawah", "cr_atas", h],
+                      ["cr_kiri", "cr_kanan", w], ["cr_kanan", "cr_kiri", w]];
+      pasangan.forEach(function (p) {
+        var maks = Math.max(0, p[2] - MIN_SISA - nilai(p[1]));
+        document.getElementById(p[0]).max = maks;
+        document.getElementById(p[0] + "_maks").textContent = "max " + maks;
+      });
+      document.getElementById("cr_ukuran_teks").textContent = w + " × " + h + " pixels";
+      var sw = w - nilai("cr_kiri") - nilai("cr_kanan"), sh = h - nilai("cr_atas") - nilai("cr_bawah");
+      var sisa = document.getElementById("cr_sisa");
+      if (sw >= MIN_SISA && sh >= MIN_SISA) {
+        sisa.className = "small mt-2 text-muted-custom";
+        sisa.textContent = "After cropping: " + sw + " × " + sh + " pixels remain (" +
+          (100 * (1 - (sw * sh) / (w * h))).toFixed(2) + "% of the image is cut away).";
+      } else {
+        sisa.className = "small mt-2 text-danger fw-semibold";
+        sisa.textContent = "Too much is cut: at least " + MIN_SISA + " × " + MIN_SISA + " pixels must remain.";
+      }
+    }
+    document.querySelectorAll(".isian-potong").forEach(function (i) { i.addEventListener("input", batasPotong); });
+
     document.getElementById("atur-reset").addEventListener("click", function () {
       blok.forEach(function (b) {
         b.querySelectorAll("input").forEach(function (i) {
@@ -336,11 +368,13 @@
           else if (i.type !== "hidden") i.value = i.dataset.bawaan || "";
         });
       });
+      batasPotong();
     });
     pilih.addEventListener("change", perbarui);
-    if (citraPilih) citraPilih.addEventListener("change", ukuranCitra);
+    if (citraPilih) citraPilih.addEventListener("change", function () { ukuranCitra(); batasPotong(); });
     perbarui();
     ukuranCitra();
+    batasPotong();
   })();
 </script>
 {% endblock %}

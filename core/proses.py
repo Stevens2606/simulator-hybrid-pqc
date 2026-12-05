@@ -352,14 +352,17 @@ def baca_parameter(jenis, form, lebar, tinggi):
         if form.get("kc_regang_ada"):             # kotak centang ada di form yang dikirim
             p["regangkan"] = bool(form.get("kc_regang"))
     elif jenis == POTONG:
+        # batas tiap sisi mengikuti ukuran citra: paling sedikit 16 piksel harus tersisa
+        batas = {"atas": tinggi - 16, "bawah": tinggi - 16, "kiri": lebar - 16, "kanan": lebar - 16}
         for sisi, label in (("atas", "top"), ("bawah", "bottom"), ("kiri", "left"), ("kanan", "right")):
-            v = _angka(form, f"cr_{sisi}", 0, 5000, f"Crop {label}")
+            v = _angka(form, f"cr_{sisi}", 0, max(0, batas[sisi]), f"Crop {label}")
             if v is not None:
                 p[sisi] = v
         e = parameter_efektif(POTONG, p, lebar, tinggi)
         if lebar - e["kiri"] - e["kanan"] < 16 or tinggi - e["atas"] - e["bawah"] < 16:
-            raise ValueError(f"Too much is cut: at least 16 × 16 pixels must remain "
-                             f"(image size {lebar} × {tinggi}).")
+            raise ValueError(f"Too much is cut: top + bottom may be at most {tinggi - 16} and "
+                             f"left + right at most {lebar - 16} pixels, so that at least 16 × 16 pixels "
+                             f"remain (image size {lebar} × {tinggi}).")
     elif jenis == KOMPRESI:
         q = _angka(form, "jp_kualitas", 1, 95, "JPEG quality")
         if q is not None:
