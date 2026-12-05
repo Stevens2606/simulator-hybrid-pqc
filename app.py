@@ -91,7 +91,8 @@ ALASAN_EN = {
 KETERANGAN_EN = {
     "Isi berkas sama dengan saat ditandatangani; yang tidak cocok adalah tanda tangan "
     "atau kunci penandatangannya.":
-        "The file content is the same as when it was signed; the signature or the signing key does not match.",
+        "The file hash matches the hash recorded in the package, so what does not match is the signature "
+        "or the signing key.",
     "Hash berkas berbeda dengan hash yang tercatat di paket: isi berkas berubah sejak "
     "ditandatangani, atau paket berasal dari berkas lain.":
         "The file hash differs from the hash recorded in the package: the file has changed since it "
@@ -534,6 +535,10 @@ def verifikasi():
             hasil["hash_uji"] = proses.hash_hex(img_uji)
             hasil["ada_paket"] = proses.ada_paket(img_uji)
             hasil["manipulasi"] = "None" if jenis == "tanpa" else MANIPULASI_EN.get(jenis, jenis)
+            if jenis in proses.MANIPULASI_DEMO:
+                # hash di paket ditulis penyerang untuk citra palsu, jadi cocok dengan berkas palsu itu
+                hasil["alasan"] += (" In this simulation the hash in the package was written by the attacker "
+                                    "for the forged image, so a matching hash does not mean the image is original.")
             hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
             s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
             s["uji_asal"] = dipilih["file"]      # berkas bertanda tangan sebelum gangguan
