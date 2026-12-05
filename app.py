@@ -114,6 +114,132 @@ MANIPULASI_EN = {
 }
 
 
+# Rencana setiap gangguan: APA yang diubah dan SEBERAPA BANYAK (ditampilkan di bawah pilihan
+# gangguan sebelum tombol Verify ditekan). Angkanya diambil dari parameter di manipulasi.py.
+_P = proses.PARAMETER_MANIPULASI
+RENCANA_EN = {
+    "tanpa": "Nothing is changed: the receiver gets the file exactly as it was signed.",
+    "Perubahan satu piksel": f"One pixel at the centre of the image is made {_P['satu_piksel_delta']} intensity "
+                             f"levels brighter (darker if the pixel is already very bright), out of 256 levels.",
+    "Penambahan objek (bercak) pada area paru": (
+        f"A box of {_P['roi_ukuran'][0]:.0%} × {_P['roi_ukuran'][1]:.0%} of the image, starting "
+        f"{_P['roi_posisi'][0]:.0%} from the left and {_P['roi_posisi'][1]:.0%} from the top (lung area), "
+        f"is made {_P['roi_delta']} intensity levels brighter."),
+    "Perubahan kecerahan dan kontras": f"Every pixel is made {_P['kecerahan_delta']} levels brighter, then the "
+                                       f"contrast is stretched back to the full 0 to 255 range.",
+    "Pemotongan (cropping)": f"{_P['potong_piksel']} pixels are cut away from every edge (top, bottom, left, right).",
+    "Kompresi ulang JPEG": f"The image is saved again as JPEG with quality {_P['jpeg_kualitas']}; "
+                           f"no pixel is changed on purpose.",
+    "Penghapusan paket": "The signature package (APP15 metadata segment) is deleted. Pixels are not touched.",
+    "Perubahan isi paket": "One byte in the middle of σ1 (ECDSA) and one byte in the middle of σ2 (post-quantum) "
+                           "are inverted. Pixels are not touched.",
+    "Penukaran paket dari citra lain": "The package is replaced by the package of another image signed with "
+                                       "the same combination. Pixels are not touched.",
+    "Pemalsuan sebagian (ECDSA dirusak)": "One byte in the middle of σ1 (ECDSA) is inverted; σ2 stays intact. "
+                                          "Pixels are not touched.",
+    "Pemalsuan sebagian (pasca-kuantum dirusak)": "One byte in the middle of σ2 (post-quantum) is inverted; "
+                                                  "σ1 stays intact. Pixels are not touched.",
+    "Penandatanganan ulang dengan kunci penyerang": "The attacker computes the correct hash but signs it with a "
+                                                    "new key pair of their own. Pixels are not touched.",
+    "Penambahan paket kedua": "A copy of the valid package is added as a second APP15 segment. "
+                              "Pixels are not touched.",
+}
+
+_NAMA_BAGIAN = {"hash": "Hash in the package", "sig_ecdsa": "σ1 ECDSA", "sig_pqc": "σ2 post-quantum"}
+
+
+def _ribu(n):
+    return f"{n:,}"
+
+
+def uraikan_gangguan(jenis, r):
+    """Mengubah angka dari proses.rincian_gangguan() menjadi baris keterangan (label, isi) berbahasa Inggris.
+
+    Mengembalikan dict {baris: [(label, isi)], catatan: str atau None, kelompok: str}.
+    """
+    n_total = r["lebar"] * r["tinggi"]
+    ukuran = f"{r['byte_asal']:,} → {r['byte_uji']:,} bytes ({r['byte_uji'] - r['byte_asal']:+,})"
+    baris = [("Planned change", RENCANA_EN.get(jenis, ""))]
+    catatan = None
+
+    if r["kelompok"] == "tanpa":
+        baris += [("Where", "Nowhere"),
+                  ("Pixels that differ from the original", f"0 of {_ribu(n_total)}"),
+                  ("File", "identical byte for byte" if r["berkas_sama"] else ukuran)]
+        return {"baris": baris, "catatan": None, "kelompok": "tanpa"}
+
+    if r["kelompok"] == "citra":
+        x0y0 = r["sasaran"]
+        if jenis == "Perubahan satu piksel":
+            t = r["titik"]
+            baris.append(("Where", f"Pixel at x = {t['x']}, y = {t['y']} (centre of the image), "
+                                   f"marked with a yellow circle"))
+            baris.append(("How much", f"Planned: {_P['satu_piksel_delta']} levels. Value of that pixel in the "
+                                      f"received file: {t['sebelum']} → {t['sesudah']} "
+                                      f"({t['sesudah'] - t['sebelum']:+d} levels)"))
+            if t["sesudah"] == t["sebelum"]:
+                catatan = ("JPEG compression absorbed the planned change at this pixel, so the target pixel "
+                           "looks the same. Saving the image as a new JPEG file still rewrote the compressed "
+                           "data, so other pixels changed slightly and the file hash is different.")
+            else:
+                catatan = "One pixel is too small to see in the full image; compare the two zoomed views."
+        elif jenis == "Penambahan objek (bercak) pada area paru":
+            x0, y0, x1, y1 = x0y0
+            n = (x1 - x0) * (y1 - y0)
+            baris.append(("Where", f"Box x = {x0} to {x1 - 1}, y = {y0} to {y1 - 1}: {x1 - x0} × {y1 - y0} = "
+                                   f"{_ribu(n)} pixels ({100 * n / n_total:.1f}% of the image), marked with a "
+                                   f"yellow box"))
+            baris.append(("How much", f"+{_P['roi_delta']} intensity levels inside the box"))
+        elif jenis == "Pemotongan (cropping)":
+            baris.append(("Where", f"A {_P['potong_piksel']}-pixel strip on every edge (shown in red)"))
+            baris.append(("How much", f"{r['lebar']} × {r['tinggi']} → {r['lebar_uji']} × {r['tinggi_uji']} "
+                                      f"pixels: {_ribu(r['piksel_dibuang'])} pixels removed "
+                                      f"({100 * r['piksel_dibuang'] / n_total:.2f}% of the image)"))
+        else:
+            baris.append(("Where", f"The whole image ({r['lebar']} × {r['tinggi']} = {_ribu(n_total)} pixels)"))
+            if jenis == "Perubahan kecerahan dan kontras":
+                baris.append(("How much", f"Mean intensity {r['rata_sebelum']:.1f} → {r['rata_sesudah']:.1f} "
+                                          f"({r['rata_sesudah'] - r['rata_sebelum']:+.1f} levels)"))
+            else:
+                baris.append(("How much", f"JPEG quality {_P['jpeg_kualitas']}; the original file keeps its own "
+                                          f"compression settings"))
+        if r["piksel_beda"] is not None:
+            bagian = " (in the part that remains)" if r["piksel_dibuang"] else ""
+            n_banding = r["lebar_uji"] * r["tinggi_uji"]
+            baris.append(("Pixels that differ from the original" + bagian,
+                          f"{_ribu(r['piksel_beda'])} of {_ribu(n_banding)} "
+                          f"({100 * r['piksel_beda'] / n_banding:.2f}%); largest difference "
+                          f"{r['beda_maks']} of 255 levels; mean difference {r['beda_rata']:.2f}"))
+        baris.append(("File size", ukuran))
+        return {"baris": baris, "catatan": catatan, "kelompok": "citra"}
+
+    # manipulasi tanda tangan: piksel tidak disentuh, perubahan ada di paket
+    baris.append(("Where", "Signature package in the APP15 metadata segment"))
+    baris.append(("Image pixels", f"unchanged ({_ribu(r['piksel_beda'] or 0)} pixels differ)"))
+    baris.append(("Packages in the file", f"{r['paket_uji_n']} (signed file: {r['paket_asal_n']})"))
+    ubah = []
+    if r["paket_uji_n"] == 0:
+        ubah.append(f"package of {_ribu(r['paket_byte'])} bytes removed")
+    elif r["paket_uji_n"] > 1:
+        ubah.append(f"{r['paket_uji_n'] - 1} extra package of {_ribu(r['paket_byte'])} bytes added")
+    for b in r["paket_beda"]:
+        nama = _NAMA_BAGIAN.get(b["bagian"], b["bagian"])
+        if b.get("sebelum") is not None:
+            ubah.append(f"{nama}: 1 of {_ribu(b['panjang'])} bytes changed (byte {b['posisi']}: "
+                        f"0x{b['sebelum']:02X} → 0x{b['sesudah']:02X})")
+        elif b["n_beda"] is None:
+            ubah.append("package cannot be read")
+        else:
+            ubah.append(f"{nama}: {_ribu(b['n_beda'])} of {_ribu(b['panjang'])} bytes differ")
+    if r["paket_uji_n"] == 1 and not r["paket_beda"]:
+        ubah.append("no field changed")
+    baris.append(("Package changes", "; ".join(ubah)))
+    baris.append(("File size", ukuran))
+    catatan = ("The image itself is identical, so the change cannot be seen in the picture. "
+               "It is inside the signature package, as listed above.")
+    return {"baris": baris, "catatan": catatan, "kelompok": "ttd"}
+
+
 def en_status(status):
     return STATUS_EN.get(status, status)
 
@@ -338,12 +464,42 @@ def verifikasi():
             hasil["manipulasi"] = "None" if jenis == "tanpa" else MANIPULASI_EN.get(jenis, jenis)
             hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
             s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
+            s["uji_asal"] = dipilih["file"]      # berkas bertanda tangan sebelum gangguan
+            s["uji_jenis"] = jenis
+            # bagian mana yang diganggu dan seberapa banyak (tabel di bawah hasil verifikasi)
+            hasil["rincian"] = uraikan_gangguan(jenis, proses.rincian_gangguan(jenis, dipilih["file"], data_uji))
             if hasil["cek_ms"] is not None:    # hanya bila kedua tanda tangan benar-benar diperiksa
                 s["riwayat"].append({"kombinasi": dipilih["info"]["kombinasi"], "verif_ms": hasil["cek_ms"],
                                      "verif_total_ms": hasil["waktu_ms"], "hanya_verifikasi": True})
     return render_template("verifikasi.html", hasil=hasil, dipilih=dipilih, pesan=pesan,
                            m_citra=proses.MANIPULASI_CITRA, m_ttd=proses.MANIPULASI_TANDA_TANGAN,
-                           daftar=s["citra"], waktu=time.time(), jenis=jenis)
+                           daftar=s["citra"], waktu=time.time(), jenis=jenis, rencana=RENCANA_EN)
+
+
+@app.route("/gangguan/<bagian>")
+def gambar_gangguan(bagian):
+    """Gambar penjelas gangguan terakhir di halaman Status and Verification.
+
+    ditandai : citra yang diterima, bagian sasaran diberi kotak/lingkaran kuning
+    peta     : peta perbedaan seluruh citra (merah = piksel berubah)
+    zoom_asal, zoom_uji : perbesaran bagian yang sama dari citra asal dan citra yang diterima
+    """
+    s = sesi()
+    if not s.get("uji") or not s.get("uji_asal"):
+        abort(404)
+    jenis, asal, uji = s.get("uji_jenis"), s["uji_asal"], s["uji"]
+    try:
+        if bagian == "ditandai":
+            data = proses.pratinjau_ditandai(jenis, uji)
+        elif bagian == "peta":
+            data = proses.peta_beda(jenis, asal, uji)
+        elif bagian in ("zoom_asal", "zoom_uji"):
+            data = proses.zoom(jenis, asal, uji, bagian.split("_")[1])[0]
+        else:
+            abort(404)
+    except Exception:
+        abort(404)
+    return send_file(io.BytesIO(data), mimetype="image/jpeg")
 
 
 # ---------------------------------------------------------------- F-03 External File Verification

@@ -17,7 +17,8 @@ import io
 import time
 
 from cryptography.hazmat.primitives import serialization
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 
 from core import citra, hybrid, manipulasi
 from core.kombinasi import KOMBINASI
@@ -166,6 +167,13 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
 
 MANIPULASI_CITRA = list(manipulasi.MANIPULASI_CITRA)                # nama 5 manipulasi citra
 MANIPULASI_TANDA_TANGAN = list(manipulasi.MANIPULASI_TANDA_TANGAN)  # nama 7 manipulasi tanda tangan
+# parameter manipulasi (nilai tetap, sama dengan pengujian fungsional) untuk keterangan di antarmuka
+PARAMETER_MANIPULASI = {
+    "satu_piksel_delta": manipulasi.SATU_PIKSEL_DELTA,
+    "roi_posisi": manipulasi.ROI_POSISI, "roi_ukuran": manipulasi.ROI_UKURAN,
+    "roi_delta": manipulasi.ROI_DELTA, "kecerahan_delta": manipulasi.KECERAHAN_DELTA,
+    "potong_piksel": manipulasi.POTONG_PIKSEL, "jpeg_kualitas": manipulasi.JPEG_KUALITAS,
+}
 
 
 def buka_citra(data):
@@ -252,6 +260,263 @@ def pratinjau(data, sisi=520):
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=90)
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- rincian gangguan
+# Dipakai halaman Status and Verification untuk menunjukkan BAGIAN MANA yang diganggu dan
+# SEBERAPA BANYAK perubahannya. Fungsi di sini hanya MENGUKUR berkas asal dan berkas uji;
+# manipulasinya sendiri tetap dari manipulasi.py (parameter sama dengan pengujian fungsional).
+
+_PEMBESAR_BEDA = 8          # selisih intensitas dikali 8 di peta perbedaan supaya selisih kecil terlihat
+_ZOOM_SISI = 260            # ukuran gambar perbesaran (piksel layar)
+
+
+def _larik(data):
+    """Byte berkas JPEG -> larik NumPy int16 (tinggi, lebar) atau (tinggi, lebar, 3)."""
+    img = Image.open(io.BytesIO(data))
+    if img.mode not in ("L", "RGB"):
+        img = img.convert("L")
+    return np.asarray(img, dtype=np.int16)
+
+
+def _selaraskan(asal, uji, jenis):
+    """Menyamakan ukuran larik asal dengan larik uji.
+
+    Hanya pemotongan (cropping) yang mengubah ukuran: berkas uji = asal tanpa POTONG_PIKSEL
+    di setiap sisi, jadi bagian asal yang bersesuaian diambil dengan geseran yang sama.
+    Mengembalikan (asal_selaras, geser) atau (None, None) bila ukurannya tidak bisa disamakan.
+    """
+    if asal.shape == uji.shape:
+        return asal, 0
+    p = manipulasi.POTONG_PIKSEL
+    if jenis == "Pemotongan (cropping)":
+        potong = asal[p:p + uji.shape[0], p:p + uji.shape[1]]
+        if potong.shape == uji.shape:
+            return potong, p
+    return None, None
+
+
+def _sasaran(jenis, lebar, tinggi):
+    """Kotak (x0, y0, x1, y1) bagian citra yang SENGAJA diubah, dalam koordinat citra asal.
+
+    None untuk manipulasi yang mengenai seluruh citra atau tidak mengubah piksel.
+    """
+    if jenis == "Perubahan satu piksel":
+        x, y = manipulasi.titik_satu_piksel(lebar, tinggi)
+        return x, y, x + 1, y + 1
+    if jenis == "Penambahan objek (bercak) pada area paru":
+        return manipulasi.kotak_bercak(lebar, tinggi)
+    return None
+
+
+def _beda_paket(paket_asal, daftar_uji):
+    """Membandingkan paket asal dengan paket di berkas uji, per bagian paket.
+
+    Mengembalikan daftar dict {bagian, n_beda, panjang, posisi, sebelum, sesudah}; sebelum dan
+    sesudah hanya diisi bila tepat satu byte berubah (contoh: satu byte tanda tangan dibalik).
+    """
+    if not daftar_uji or paket_asal is None:
+        return []
+    try:
+        a, b = citra.urai_paket(paket_asal), citra.urai_paket(daftar_uji[0])
+    except ValueError:
+        return [{"bagian": "paket", "n_beda": None, "panjang": len(daftar_uji[0])}]
+    hasil = []
+    for bagian, x, y in (("hash", a.nilai_hash, b.nilai_hash), ("sig_ecdsa", a.sig_ecdsa, b.sig_ecdsa),
+                         ("sig_pqc", a.sig_pqc, b.sig_pqc)):
+        if x == y:
+            continue
+        posisi = [i for i in range(min(len(x), len(y))) if x[i] != y[i]]
+        n_beda = len(posisi) + abs(len(x) - len(y))
+        r = {"bagian": bagian, "n_beda": n_beda, "panjang": len(y), "posisi": posisi[0] if posisi else None}
+        if n_beda == 1 and posisi:
+            r["sebelum"], r["sesudah"] = x[posisi[0]], y[posisi[0]]
+        hasil.append(r)
+    return hasil
+
+
+def rincian_gangguan(jenis, data_asal, data_uji):
+    """Angka-angka perubahan dari berkas bertanda tangan (data_asal) ke berkas uji (data_uji).
+
+    Mengembalikan dict:
+      kelompok        : "tanpa", "citra", atau "ttd"
+      lebar, tinggi   : ukuran citra asal; lebar_uji, tinggi_uji : ukuran citra uji
+      sasaran         : kotak bagian yang sengaja diubah (koordinat citra asal) atau None
+      piksel_beda     : banyak piksel yang nilainya berbeda dari citra asal (bagian yang bertumpuk)
+      piksel_dibuang  : banyak piksel yang hilang karena pemotongan
+      beda_maks, beda_rata : selisih intensitas terbesar dan rata-rata (0 sampai 255)
+      titik           : untuk satu piksel: {x, y, sebelum, sesudah}
+      rata_sebelum, rata_sesudah : rerata intensitas seluruh citra
+      byte_asal, byte_uji : ukuran berkas; paket_asal_n, paket_uji_n : banyak paket di berkas
+      paket_byte      : panjang paket asal (byte); paket_beda : hasil _beda_paket()
+    """
+    asal, uji = _larik(data_asal), _larik(data_uji)
+    tinggi, lebar = asal.shape[:2]
+    r = {"kelompok": "tanpa" if jenis in (None, "", "tanpa") else
+         ("citra" if jenis in manipulasi.MANIPULASI_CITRA else "ttd"),
+         "lebar": lebar, "tinggi": tinggi, "lebar_uji": uji.shape[1], "tinggi_uji": uji.shape[0],
+         "sasaran": _sasaran(jenis, lebar, tinggi), "piksel_beda": None, "piksel_dibuang": 0,
+         "beda_maks": None, "beda_rata": None, "titik": None,
+         "rata_sebelum": float(asal.mean()), "rata_sesudah": float(uji.mean()),
+         "byte_asal": len(data_asal), "byte_uji": len(data_uji),
+         "berkas_sama": data_asal == data_uji}
+
+    selaras, geser = _selaraskan(asal, uji, jenis)
+    if selaras is not None:
+        beda = np.abs(selaras - uji)
+        if beda.ndim == 3:
+            beda = beda.max(axis=2)
+        r["piksel_beda"] = int(np.count_nonzero(beda))
+        r["beda_maks"] = int(beda.max())
+        r["beda_rata"] = float(beda.mean())
+        r["piksel_dibuang"] = lebar * tinggi - uji.shape[0] * uji.shape[1]
+        r["geser"] = geser
+    if jenis == "Perubahan satu piksel":
+        x, y = manipulasi.titik_satu_piksel(lebar, tinggi)
+        nilai = lambda arr: int(np.max(arr[y, x]))
+        r["titik"] = {"x": x, "y": y, "sebelum": nilai(asal), "sesudah": nilai(uji)}
+
+    paket_asal = citra.baca_paket(data_asal)
+    daftar_uji = citra.baca_semua_paket(data_uji)
+    r["paket_asal_n"] = 1 if paket_asal else 0
+    r["paket_uji_n"] = len(daftar_uji)
+    r["paket_byte"] = len(paket_asal) if paket_asal else 0
+    r["paket_beda"] = _beda_paket(paket_asal, daftar_uji)
+    return r
+
+
+def _ke_rgb(arr):
+    """Larik intensitas -> larik RGB uint8."""
+    arr = np.clip(arr, 0, 255).astype(np.uint8)
+    return np.stack([arr] * 3, axis=-1) if arr.ndim == 2 else arr
+
+
+def _skala_kotak(kotak, skala):
+    x0, y0, x1, y1 = kotak
+    return x0 * skala, y0 * skala, max(x0 * skala + 1, x1 * skala), max(y0 * skala + 1, y1 * skala)
+
+
+def _jpeg(img, kualitas=90):
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=kualitas)
+    return buf.getvalue()
+
+
+def _tandai(img, kotak, skala, warna=(255, 196, 0)):
+    """Menggambar kotak penanda; kotak sekecil satu piksel diberi lingkaran supaya terlihat."""
+    gambar = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = _skala_kotak(kotak, skala)
+    tebal = max(2, round(img.width / 260))
+    if (x1 - x0) < 12 and (y1 - y0) < 12:
+        cx, cy, rad = (x0 + x1) / 2, (y0 + y1) / 2, max(10, img.width / 30)
+        gambar.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=warna, width=tebal)
+    else:
+        gambar.rectangle((x0 - tebal, y0 - tebal, x1 + tebal, y1 + tebal), outline=warna, width=tebal)
+
+
+def pratinjau_ditandai(jenis, data_uji, sisi=520):
+    """Pratinjau citra yang diterima, dengan kotak/lingkaran di bagian yang sengaja diubah."""
+    uji = _larik(data_uji)
+    tinggi, lebar = uji.shape[:2]
+    img = Image.fromarray(_ke_rgb(uji))
+    skala = min(sisi / lebar, sisi / tinggi, 1)
+    img = img.resize((max(1, round(lebar * skala)), max(1, round(tinggi * skala))))
+    kotak = _sasaran(jenis, lebar, tinggi)
+    if kotak:
+        _tandai(img, kotak, skala)
+    return _jpeg(img)
+
+
+def peta_beda(jenis, data_asal, data_uji, sisi=520):
+    """Peta perbedaan seluruh citra: citra asal digelapkan, piksel yang berubah diberi warna merah.
+
+    Kekuatan merah = selisih intensitas x _PEMBESAR_BEDA (selisih 32 ke atas tampil merah penuh).
+    Pada pemotongan, tepi yang dibuang diberi merah penuh. Bagian sasaran diberi kotak kuning.
+    """
+    asal, uji = _larik(data_asal), _larik(data_uji)
+    tinggi, lebar = asal.shape[:2]
+    dasar = asal.max(axis=2) if asal.ndim == 3 else asal
+    merah = np.zeros((tinggi, lebar), dtype=np.int32)
+    selaras, geser = _selaraskan(asal, uji, jenis)
+    if selaras is not None:
+        beda = np.abs(selaras - uji)
+        if beda.ndim == 3:
+            beda = beda.max(axis=2)
+        th, tw = uji.shape[:2]
+        merah[geser:geser + th, geser:geser + tw] = beda * _PEMBESAR_BEDA
+        if geser:                                   # tepi yang dibuang oleh pemotongan
+            luar = np.ones((tinggi, lebar), dtype=bool)
+            luar[geser:geser + th, geser:geser + tw] = False
+            merah[luar] = 255
+    merah = np.clip(merah, 0, 255)
+    gelap = (dasar.astype(np.int32) * 35) // 100
+    rgb = np.stack([np.maximum(gelap, merah), gelap, gelap], axis=-1).astype(np.uint8)
+    img = Image.fromarray(rgb)
+    skala = min(sisi / lebar, sisi / tinggi, 1)
+    if skala < 1:
+        # MaxFilter sebelum diperkecil: piksel merah yang sendirian tidak hilang saat diperkecil
+        ukuran_filter = max(3, int(1 / skala) | 1)
+        img = img.filter(ImageFilter.MaxFilter(min(ukuran_filter, 9)))
+        img = img.resize((max(1, round(lebar * skala)), max(1, round(tinggi * skala))))
+    kotak = _sasaran(jenis, lebar, tinggi)
+    if kotak:
+        _tandai(img, kotak, skala)
+    return _jpeg(img, 92)
+
+
+def _area_zoom(jenis, lebar, tinggi):
+    """Bagian kecil citra asal yang diperbesar: sekitar sasaran, sudut kiri atas untuk pemotongan,
+    atau bagian tengah untuk manipulasi yang mengenai seluruh citra."""
+    kotak = _sasaran(jenis, lebar, tinggi)
+    if jenis == "Perubahan satu piksel":
+        x, y = kotak[0], kotak[1]
+        r = 7                                       # 15 x 15 piksel di sekitar titik
+        return max(0, x - r), max(0, y - r), min(lebar, x + r + 1), min(tinggi, y + r + 1)
+    if kotak:
+        x0, y0, x1, y1 = kotak
+        m = max(4, (x1 - x0) // 3)
+        return max(0, x0 - m), max(0, y0 - m), min(lebar, x1 + m), min(tinggi, y1 + m)
+    if jenis == "Pemotongan (cropping)":              # tepi atas bagian tengah (berisi citra)
+        p = manipulasi.POTONG_PIKSEL
+        x0 = max(0, lebar // 2 - 2 * p)
+        return x0, 0, min(lebar, x0 + 4 * p), min(tinggi, 4 * p)
+    s = min(48, lebar, tinggi)
+    return (lebar - s) // 2, (tinggi - s) // 2, (lebar - s) // 2 + s, (tinggi - s) // 2 + s
+
+
+def zoom(jenis, data_asal, data_uji, sisi_mana):
+    """Perbesaran (nearest neighbour, tiap piksel jadi kotak) bagian yang sama dari citra asal
+    ("asal") atau citra uji ("uji"). Koordinat mengikuti citra asal; pada pemotongan, bagian
+    yang sudah dibuang dari citra uji diberi arsir merah."""
+    asal = _larik(data_asal)
+    tinggi, lebar = asal.shape[:2]
+    x0, y0, x1, y1 = _area_zoom(jenis, lebar, tinggi)
+    if sisi_mana == "asal":
+        potong = _ke_rgb(asal[y0:y1, x0:x1])
+    else:
+        uji = _larik(data_uji)
+        _, geser = _selaraskan(asal, uji, jenis)
+        geser = geser or 0
+        potong = np.zeros((y1 - y0, x1 - x0, 3), dtype=np.uint8)
+        potong[..., 0] = 200                        # arsir dasar merah: bagian yang tidak ada lagi
+        # bagian citra uji yang bersesuaian (koordinat citra asal dikurangi geseran pemotongan)
+        ya, yb = max(y0, geser), min(y1, geser + uji.shape[0])
+        xa, xb = max(x0, geser), min(x1, geser + uji.shape[1])
+        if yb > ya and xb > xa:
+            potong[ya - y0:yb - y0, xa - x0:xb - x0] = _ke_rgb(
+                uji[ya - geser:yb - geser, xa - geser:xb - geser])
+    tinggi_z, lebar_z = potong.shape[:2]
+    skala = max(1, _ZOOM_SISI // max(lebar_z, tinggi_z))
+    img = Image.fromarray(potong).resize((lebar_z * skala, tinggi_z * skala), Image.NEAREST)
+    kotak = _sasaran(jenis, lebar, tinggi)
+    if kotak:
+        kx0, ky0, kx1, ky1 = kotak
+        gambar = ImageDraw.Draw(img)
+        tebal = 3 if jenis == "Perubahan satu piksel" else 2
+        gambar.rectangle(((kx0 - x0) * skala - tebal, (ky0 - y0) * skala - tebal,
+                          (kx1 - x0) * skala + tebal - 1, (ky1 - y0) * skala + tebal - 1),
+                         outline=(255, 196, 0), width=tebal)
+    return _jpeg(img, 95), (x0, y0, x1, y1), skala
 
 
 # ---------------------------------------------------------------- uji banyak citra sekaligus (batch)

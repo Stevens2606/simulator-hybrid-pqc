@@ -41,6 +41,11 @@
           </optgroup>
         </select>
       </div>
+      <div class="col-lg-10 order-lg-last">
+        <div class="rencana-gangguan" id="rencana-gangguan" aria-live="polite">
+          <i class="bi bi-info-circle me-1"></i><span id="rencana-teks">{{ rencana[jenis] if jenis in rencana else rencana['tanpa'] }}</span>
+        </div>
+      </div>
       <div class="col-lg-2 d-grid">
         <button type="submit" class="btn btn-primary"><i class="bi bi-shield-check me-1"></i> Verify</button>
       </div>
@@ -102,7 +107,11 @@
       </div>
       <div class="card-body d-flex flex-column">
         <div class="preview-frame mb-3">
+          {% if hasil.rincian and hasil.rincian.kelompok == 'citra' %}
+          <img class="pratinjau" src="{{ url_for('gambar_gangguan', bagian='ditandai') }}?t={{ waktu }}" alt="Received image, changed part marked">
+          {% else %}
           <img class="pratinjau" src="{{ url_for('gambar', id_citra='uji') }}?t={{ waktu }}" alt="Received image">
+          {% endif %}
         </div>
         <table class="table table-clean mb-3">
           <tr><th style="width:36%">Recomputed hash</th><td><div class="hash-box mono">
@@ -169,6 +178,68 @@
     </div>
   </div>
 </div>
+
+{% if hasil.rincian %}
+{% set r = hasil.rincian %}
+<!-- What changed in transit: where and how much -->
+<div class="card mt-4" id="rincian-gangguan">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-search text-muted-custom"></i>
+    <span>What Changed in Transit: {{ 'no disturbance' if hasil.manipulasi == 'None' else hasil.manipulasi }}</span>
+  </div>
+  <div class="card-body">
+    <div class="row g-4">
+      <div class="{{ 'col-lg-6' if r.kelompok == 'citra' else 'col-12' }}">
+        <table class="table table-clean mb-3">
+          {% for label, isi in r.baris %}
+          <tr><th style="width:34%">{{ label }}</th><td class="num-tabular">{{ isi }}</td></tr>
+          {% endfor %}
+        </table>
+        {% if r.catatan %}
+        <div class="notice-box notice-info mb-0"><i class="bi bi-lightbulb mt-1"></i><div>{{ r.catatan }}</div></div>
+        {% endif %}
+      </div>
+      {% if r.kelompok == 'citra' %}
+      <div class="col-lg-6">
+        <div class="fw-semibold small mb-2">Difference map (whole image)</div>
+        <div class="preview-frame mb-2">
+          <img class="pratinjau" src="{{ url_for('gambar_gangguan', bagian='peta') }}?t={{ waktu }}" alt="Difference map">
+        </div>
+        <div class="small text-muted-custom mb-3">
+          <span class="legend-swatch" style="background:#e02424"></span> red = pixel value differs from the original
+          (difference × 8, so small changes are visible) ·
+          <span class="legend-swatch" style="background:#ffc400"></span> yellow = planned target
+        </div>
+        <div class="row g-2">
+          <div class="col-6">
+            <div class="fw-semibold small mb-1">Zoom: original (sender)</div>
+            <img class="zoom-gangguan" src="{{ url_for('gambar_gangguan', bagian='zoom_asal') }}?t={{ waktu }}" alt="Zoomed original">
+          </div>
+          <div class="col-6">
+            <div class="fw-semibold small mb-1">Zoom: received</div>
+            <img class="zoom-gangguan" src="{{ url_for('gambar_gangguan', bagian='zoom_uji') }}?t={{ waktu }}" alt="Zoomed received">
+          </div>
+        </div>
+        <div class="small text-muted-custom mt-1">Each square in the zoom is one pixel of the image{{ '; red = part that was cut away' if hasil.manipulasi == 'Cropping' }}.</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
 {% endif %}
 {% endif %}
+{% endif %}
+
+<script>
+  // Menampilkan rencana gangguan (apa yang diubah dan seberapa banyak) sesuai pilihan.
+  (function () {
+    var rencana = {{ rencana|tojson }};
+    var pilih = document.getElementById("manipulasi");
+    var teks = document.getElementById("rencana-teks");
+    if (!pilih || !teks) return;
+    pilih.addEventListener("change", function () {
+      teks.textContent = rencana[pilih.value] || "";
+    });
+  })();
+</script>
 {% endblock %}

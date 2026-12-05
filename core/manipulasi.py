@@ -61,9 +61,25 @@ def _simpan_jpeg(img_baru, img_asli, paket):
 
 # ---------- Manipulasi citra ----------
 
+# Letak sasaran dihitung di fungsi tersendiri supaya halaman Status and Verification bisa
+# menandai bagian citra yang sama persis dengan yang diubah oleh fungsi manipulasi.
+
+def titik_satu_piksel(lebar, tinggi):
+    """Koordinat (x, y) piksel yang diubah: titik tengah citra."""
+    return lebar // 2, tinggi // 2
+
+
+def kotak_bercak(lebar, tinggi):
+    """Kotak (x0, y0, x1, y1) area bercak; x1 dan y1 tidak termasuk (seperti slicing NumPy)."""
+    x0, y0 = int(lebar * ROI_POSISI[0]), int(tinggi * ROI_POSISI[1])
+    x1 = x0 + max(1, int(lebar * ROI_UKURAN[0]))
+    y1 = y0 + max(1, int(tinggi * ROI_UKURAN[1]))
+    return x0, y0, x1, y1
+
+
 def ubah_satu_piksel(img, paket):
     arr = _ke_array(img)
-    y, x = arr.shape[0] // 2, arr.shape[1] // 2
+    x, y = titik_satu_piksel(arr.shape[1], arr.shape[0])
     delta = SATU_PIKSEL_DELTA if np.max(arr[y, x]) <= 255 - SATU_PIKSEL_DELTA else -SATU_PIKSEL_DELTA
     arr[y, x] = arr[y, x] + delta
     return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
@@ -71,9 +87,7 @@ def ubah_satu_piksel(img, paket):
 
 def tambah_bercak(img, paket):
     arr = _ke_array(img)
-    t, l = arr.shape[0], arr.shape[1]
-    y0, x0 = int(t * ROI_POSISI[1]), int(l * ROI_POSISI[0])
-    y1, x1 = y0 + max(1, int(t * ROI_UKURAN[1])), x0 + max(1, int(l * ROI_UKURAN[0]))
+    x0, y0, x1, y1 = kotak_bercak(arr.shape[1], arr.shape[0])
     arr[y0:y1, x0:x1] = arr[y0:y1, x0:x1] + ROI_DELTA
     return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
 
