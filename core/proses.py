@@ -267,7 +267,8 @@ def pratinjau(data, sisi=520):
 # SEBERAPA BANYAK perubahannya. Fungsi di sini hanya MENGUKUR berkas asal dan berkas uji;
 # manipulasinya sendiri tetap dari manipulasi.py (parameter sama dengan pengujian fungsional).
 
-_PEMBESAR_BEDA = 8          # selisih intensitas dikali 8 di peta perbedaan supaya selisih kecil terlihat
+_MERAH_DASAR = 110          # piksel yang berubah sedikit pun langsung tampil merah di peta perbedaan
+_PEMBESAR_BEDA = 8          # ditambah selisih x 8: selisih 18 tingkat ke atas tampil merah penuh
 _ZOOM_SISI = 260            # ukuran gambar perbesaran (piksel layar)
 
 
@@ -430,7 +431,7 @@ def pratinjau_ditandai(jenis, data_uji, sisi=520):
 def peta_beda(jenis, data_asal, data_uji, sisi=520):
     """Peta perbedaan seluruh citra: citra asal digelapkan, piksel yang berubah diberi warna merah.
 
-    Kekuatan merah = selisih intensitas x _PEMBESAR_BEDA (selisih 32 ke atas tampil merah penuh).
+    Piksel yang berubah sedikit pun tampil merah (_MERAH_DASAR), makin terang bila selisihnya besar.
     Pada pemotongan, tepi yang dibuang diberi merah penuh. Bagian sasaran diberi kotak kuning.
     """
     asal, uji = _larik(data_asal), _larik(data_uji)
@@ -443,7 +444,9 @@ def peta_beda(jenis, data_asal, data_uji, sisi=520):
         if beda.ndim == 3:
             beda = beda.max(axis=2)
         th, tw = uji.shape[:2]
-        merah[geser:geser + th, geser:geser + tw] = beda * _PEMBESAR_BEDA
+        # setiap piksel yang berubah (selisih >= 1) tampil merah; makin besar selisih, makin terang
+        merah[geser:geser + th, geser:geser + tw] = np.where(
+            beda > 0, _MERAH_DASAR + beda.astype(np.int32) * _PEMBESAR_BEDA, 0)
         if geser:                                   # tepi yang dibuang oleh pemotongan
             luar = np.ones((tinggi, lebar), dtype=bool)
             luar[geser:geser + th, geser:geser + tw] = False
