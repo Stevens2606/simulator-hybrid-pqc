@@ -30,9 +30,13 @@
 # segmen dinyatakan TIDAK VALID saat verifikasi (Tabel 3.13 kondisi 1), karena segmen paket
 # tidak ikut di-hash sehingga segmen tambahan tidak boleh dibiarkan.
 #
-# Nama berkas dan nilai hash di dalam paket TIDAK dipakai untuk memeriksa tanda tangan.
-# Pemeriksaan selalu memakai hash yang dihitung ulang dari berkas yang diterima; keduanya
-# hanya dipakai untuk menjelaskan penyebab kegagalan kepada pengguna.
+# Pesan yang ditandatangani (versi paket 4):
+#   M = SHA-256( "HybridSignature\0" | versi | panjang+nama kombinasi | panjang+nama berkas | H )
+#   dengan H = hash berkas di atas. Dengan begitu nama kombinasi dan nama berkas di dalam paket
+#   ikut terlindungi tanda tangan: diubah satu karakter pun, M berubah dan tanda tangan tidak cocok.
+# Saat verifikasi, M disusun ulang dari nama di paket dan H' yang DIHITUNG ULANG dari berkas
+# (bukan dari hash di paket). Nilai hash di paket juga harus sama dengan H'; bila berbeda,
+# citra TIDAK VALID. Jadi semua isi paket ikut diperiksa.
 #
 # Satu segmen JPEG memuat paling banyak 65.533 byte isi. Paket terbesar (SLH-DSA-256f,
 # tanda tangan 49.856 byte) sekitar 50.000 byte, sehingga ke-17 kombinasi muat dalam
@@ -47,7 +51,7 @@ from pathlib import Path
 from PIL import Image
 
 KUNCI_METADATA = "HybridSignature"
-VERSI_PAKET = 3                                       # 1 = JSON lama, 2 = biner 4 data (tidak dipakai)
+VERSI_PAKET = 4                                       # 1 = JSON, 2-3 = metadata belum ikut ditandatangani
 
 PENANDA_SEGMEN = 0xEF                                 # APP15 (marker FFEF)
 ID_SEGMEN = KUNCI_METADATA.encode("ascii") + b"\x00"  # 16 byte di awal isi segmen
@@ -174,20 +178,36 @@ def hitung_hash(sumber):
 
 
 # ---------------------------------------------------------------- paket biner
-def buat_paket(kombinasi, nama_berkas, nilai_hash, sig_ecdsa, sig_pqc):
-    """Menyusun enam data menjadi satu paket biner (bytes)."""
+def _kepala_paket(kombinasi, nama_berkas):
+    """Bagian depan paket: versi, nama kombinasi, nama berkas (dipakai paket DAN pesan M)."""
     nama = kombinasi.encode("utf-8")
     berkas = Path(nama_berkas or "").name.encode("utf-8")
     if len(nama) > 0xFF:
         raise ValueError("Nama kombinasi terlalu panjang")
     if len(berkas) > 0xFFFF:
         raise ValueError("Nama berkas terlalu panjang")
+    return (struct.pack(">BB", VERSI_PAKET, len(nama)) + nama
+            + struct.pack(">H", len(berkas)) + berkas)
+
+
+def hitung_pesan(kombinasi, nama_berkas, nilai_hash):
+    """Pesan M (32 byte) yang ditandatangani ECDSA dan pasca-kuantum.
+
+    M = SHA-256(penanda | versi | nama kombinasi | nama berkas | H). Susunan byte-nya sama
+    dengan bagian depan paket, jadi metadata yang tercatat di paket persis yang ditandatangani.
+    """
+    if len(nilai_hash) != PANJANG_HASH:
+        raise ValueError("Nilai hash harus 32 byte")
+    return hashlib.sha256(ID_SEGMEN + _kepala_paket(kombinasi, nama_berkas) + bytes(nilai_hash)).digest()
+
+
+def buat_paket(kombinasi, nama_berkas, nilai_hash, sig_ecdsa, sig_pqc):
+    """Menyusun enam data menjadi satu paket biner (bytes)."""
     if len(nilai_hash) != PANJANG_HASH:
         raise ValueError("Nilai hash harus 32 byte")
     if len(sig_ecdsa) > 0xFFFF:
         raise ValueError("Tanda tangan ECDSA terlalu panjang")
-    return (struct.pack(">BB", VERSI_PAKET, len(nama)) + nama
-            + struct.pack(">H", len(berkas)) + berkas
+    return (_kepala_paket(kombinasi, nama_berkas)
             + bytes(nilai_hash)
             + struct.pack(">H", len(sig_ecdsa)) + sig_ecdsa
             + struct.pack(">I", len(sig_pqc)) + sig_pqc)

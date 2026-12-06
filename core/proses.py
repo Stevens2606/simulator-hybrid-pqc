@@ -8,9 +8,11 @@ Semua waktu dalam milidetik (ms), diukur dengan time.perf_counter().
 Hash = SHA-256 atas seluruh byte berkas JPEG di luar segmen paket (lihat core/citra.py).
 Paket berisi enam data: versi, nama kombinasi, nama berkas asal, nilai hash, sigma1, sigma2.
 Berkas dengan lebih dari satu segmen paket langsung TIDAK VALID (Tabel 3.13 kondisi 1).
-Status VALID / TIDAK VALID hanya ditentukan oleh kedua tanda tangan terhadap hash yang
-DIHITUNG ULANG dari berkas yang diterima (aturan AND, Tabel 3.13). Nama berkas dan nilai
-hash di dalam paket hanya dipakai untuk keterangan penyebab kegagalan.
+Yang ditandatangani adalah pesan M = SHA-256(penanda | versi | nama kombinasi | nama berkas | H),
+sehingga metadata paket ikut terlindungi (lihat citra.hitung_pesan).
+Status VALID hanya bila kedua tanda tangan cocok terhadap M' yang disusun dari hash yang
+DIHITUNG ULANG dari berkas yang diterima (aturan AND, Tabel 3.13), DAN nilai hash yang
+tercatat di paket sama dengan hash hitung ulang tersebut.
 """
 
 import io
@@ -53,11 +55,12 @@ def tandatangani_citra(img, kunci, nama_berkas=None):
     nama = nama_berkas if nama_berkas is not None else getattr(img, "nama_berkas", "")
     t0 = time.perf_counter()
 
-    nilai_hash = citra.hitung_hash(img)
+    nilai_hash = citra.hitung_hash(img)                                # H: hash byte berkas
+    pesan = citra.hitung_pesan(kunci["kombinasi"], nama, nilai_hash)  # M: H + metadata paket
     t1 = time.perf_counter()
 
     rinci = {}
-    sig_ecdsa, sig_pqc = hybrid.tandatangani(nilai_hash, kunci, waktu=rinci)
+    sig_ecdsa, sig_pqc = hybrid.tandatangani(pesan, kunci, waktu=rinci)
     t2 = time.perf_counter()
 
     paket = citra.buat_paket(kunci["kombinasi"], nama, nilai_hash, sig_ecdsa, sig_pqc)
@@ -71,7 +74,8 @@ def tandatangani_citra(img, kunci, nama_berkas=None):
         "kombinasi": kunci["kombinasi"],
         "nama_berkas": nama,
         "hash": nilai_hash.hex(),
-        "waktu_hash_ms": _ms(t0, t1),
+        "pesan": pesan.hex(),
+        "waktu_hash_ms": _ms(t0, t1),                     # hash berkas H + pesan M
         "waktu_ttd_ecdsa_ms": rinci["ttd_ecdsa_ms"],      # ECDSA murni
         "waktu_ttd_pqc_ms": rinci["ttd_pqc_ms"],          # pasca-kuantum murni
         "waktu_tanda_tangan_ms": _ms(t1, t2),             # seluruh langkah tanda tangan hybrid
@@ -90,10 +94,10 @@ def tandatangani_citra(img, kunci, nama_berkas=None):
 def _keterangan(hash_tersimpan, hash_dihitung):
     """Penjelasan tambahan untuk citra TIDAK VALID; tidak memengaruhi status."""
     if hash_tersimpan == hash_dihitung:
-        return ("Isi berkas sama dengan saat ditandatangani; yang tidak cocok adalah tanda tangan "
-                "atau kunci penandatangannya.")
+        return ("Isi berkas sama dengan saat ditandatangani; yang tidak cocok adalah tanda tangan, "
+                "kunci penandatangan, atau data lain di dalam paket.")
     return ("Hash berkas berbeda dengan hash yang tercatat di paket: isi berkas berubah sejak "
-            "ditandatangani, atau paket berasal dari berkas lain.")
+            "ditandatangani, paket berasal dari berkas lain, atau isi paket diubah.")
 
 
 def verifikasi_citra(img, kunci_publik_per_kombinasi):
@@ -132,11 +136,14 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
             if kunci_publik is None:
                 hasil["alasan"] = "Kunci publik untuk kombinasi ini tidak tersedia."
             else:
-                nilai_hash = citra.hitung_hash(img)          # dihitung ulang, BUKAN hash dari paket
+                nilai_hash = citra.hitung_hash(img)          # H' dihitung ulang, BUKAN hash dari paket
+                # M' disusun dari nama di paket + H'. Nama yang diubah -> M' beda -> tanda tangan gagal.
+                pesan = citra.hitung_pesan(isi.kombinasi, isi.nama_berkas, nilai_hash)
+                hash_sesuai = isi.nilai_hash == nilai_hash    # hash yang tercatat harus sama dengan H'
                 t1 = time.perf_counter()
 
                 rinci = {}
-                cek = hybrid.verifikasi(nilai_hash, isi.sig_ecdsa, isi.sig_pqc, kunci_publik, waktu=rinci)
+                cek = hybrid.verifikasi(pesan, isi.sig_ecdsa, isi.sig_pqc, kunci_publik, waktu=rinci)
                 t2 = time.perf_counter()
 
                 hasil["waktu_baca_hash_ms"] = _ms(t0, t1)          # baca paket + urai + hitung hash ulang
@@ -147,9 +154,12 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
                 hasil["ecdsa_cocok"] = cek["ecdsa"]
                 hasil["pqc_cocok"] = cek["pqc"]
 
-                if cek["valid"]:
+                if cek["valid"] and hash_sesuai:
                     hasil["status"] = "VALID"
                     hasil["alasan"] = "Citra asli dan tidak berubah sejak ditandatangani."
+                elif cek["valid"]:
+                    # kedua tanda tangan cocok untuk berkas ini, tetapi nilai hash di paket diubah
+                    hasil["alasan"] = "Nilai hash yang tercatat di paket telah diubah."
                 else:
                     if not cek["ecdsa"] and not cek["pqc"]:
                         hasil["alasan"] = "Kedua tanda tangan tidak cocok: citra telah berubah atau tanda tangan tidak sah."

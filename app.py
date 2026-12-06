@@ -83,20 +83,22 @@ ALASAN_EN = {
     "Kedua tanda tangan tidak cocok: citra telah berubah atau tanda tangan tidak sah.":
         "Both signatures do not match.",
     "Tanda tangan ECDSA tidak cocok.": "ECDSA signature does not match.",
+    "Nilai hash yang tercatat di paket telah diubah.":
+        "Both signatures match, but the hash recorded in the package has been altered.",
     "Tanda tangan pasca-kuantum tidak cocok.": "Post-quantum signature does not match.",
 }
 
 # Keterangan tambahan untuk citra INVALID, dari perbandingan hash tersimpan dan hash dihitung ulang.
 # Kunci di kiri HARUS sama persis dengan teks di core/proses.py (_keterangan). Tidak memengaruhi status.
 KETERANGAN_EN = {
-    "Isi berkas sama dengan saat ditandatangani; yang tidak cocok adalah tanda tangan "
-    "atau kunci penandatangannya.":
-        "The file hash matches the hash recorded in the package, so what does not match is the signature "
-        "or the signing key.",
+    "Isi berkas sama dengan saat ditandatangani; yang tidak cocok adalah tanda tangan, "
+    "kunci penandatangan, atau data lain di dalam paket.":
+        "The file hash matches the hash recorded in the package, so what does not match is the signature, "
+        "the signing key, or other data in the package.",
     "Hash berkas berbeda dengan hash yang tercatat di paket: isi berkas berubah sejak "
-    "ditandatangani, atau paket berasal dari berkas lain.":
+    "ditandatangani, paket berasal dari berkas lain, atau isi paket diubah.":
         "The file hash differs from the hash recorded in the package: the file has changed since it "
-        "was signed, or the package comes from another file.",
+        "was signed, the package comes from another file, or the package was altered.",
 }
 
 MANIPULASI_EN = {
@@ -133,16 +135,17 @@ RENCANA_EN = {
     "Kompresi ulang JPEG": f"The image is saved again as JPEG with quality {_P['jpeg_kualitas']}; "
                            f"no pixel is changed on purpose.",
     "Penghapusan paket": "The signature package (APP15 metadata segment) is deleted. Pixels are not touched.",
-    "Perubahan isi paket": "One byte in the middle of σ1 (ECDSA) and one byte in the middle of σ2 (post-quantum) "
-                           "are inverted. Pixels are not touched.",
+    "Perubahan isi paket": "The original file name recorded in the package is changed; σ1 and σ2 are left "
+                           "intact. The file name is part of the signed message, so the change must be "
+                           "detected. Pixels are not touched.",
     "Penukaran paket dari citra lain": "The package is replaced by the package of another image signed with "
                                        "the same combination. Pixels are not touched.",
     "Pemalsuan sebagian (ECDSA dirusak)": "One byte in the middle of σ1 (ECDSA) is inverted; σ2 stays intact. "
                                           "Pixels are not touched.",
     "Pemalsuan sebagian (pasca-kuantum dirusak)": "One byte in the middle of σ2 (post-quantum) is inverted; "
                                                   "σ1 stays intact. Pixels are not touched.",
-    "Penandatanganan ulang dengan kunci penyerang": "The attacker computes the correct hash but signs it with a "
-                                                    "new key pair of their own. Pixels are not touched.",
+    "Penandatanganan ulang dengan kunci penyerang": "The attacker computes the correct hash and message but signs "
+                                                    "them with a new key pair of their own. Pixels are not touched.",
     "Penambahan paket kedua": "A copy of the valid package is added as a second APP15 segment. "
                               "Pixels are not touched.",
     "Simulasi serangan kuantum (kunci privat ECDSA bocor)": (

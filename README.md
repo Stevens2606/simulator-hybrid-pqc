@@ -17,17 +17,19 @@ Pembimbing: Togu Novriansyah Turnip, S.S.T., M.I.M.
 
 **Penandatanganan (pengirim)**
 1. Byte berkas JPEG dibaca apa adanya (tidak didekode, tidak dikompres ulang).
-2. Dihitung hash SHA-256 atas seluruh byte berkas.
-3. Hash yang sama ditandatangani dua kali: ECDSA P-256 (σ1) dan algoritma pasca-kuantum (σ2).
+2. Dihitung hash H = SHA-256 atas seluruh byte berkas.
+3. Disusun pesan M = SHA-256(penanda | versi | nama kombinasi | nama berkas | H), supaya metadata
+   paket ikut terlindungi. Pesan M yang sama ditandatangani dua kali: ECDSA P-256 (σ1) dan
+   algoritma pasca-kuantum (σ2).
 4. Paket biner (versi, nama kombinasi, nama berkas, hash, σ1, σ2) ditanam sebagai satu
    segmen APP15 berpenanda `HybridSignature` di dalam berkas JPEG. Hasilnya tetap satu berkas JPEG.
 
 **Verifikasi (penerima)**
 1. Paket dibaca dari segmen APP15 (tidak ada, rusak, atau lebih dari satu → TIDAK VALID).
-2. Segmen paket dicabut, lalu hash dihitung ulang dari sisa byte berkas.
-   Hash di dalam paket **tidak** dipakai untuk keputusan, hanya untuk menjelaskan penyebab gagal.
-3. σ1 dan σ2 diperiksa dengan kunci publik masing-masing.
-4. VALID hanya jika keduanya cocok.
+2. Segmen paket dicabut, lalu hash H' dihitung ulang dari sisa byte berkas, dan M' disusun dari
+   nama di paket dan H' (bukan dari hash yang tercatat di paket).
+3. σ1 dan σ2 diperiksa terhadap M' dengan kunci publik masing-masing.
+4. VALID hanya jika keduanya cocok **dan** hash yang tercatat di paket sama dengan H'.
 
 Kunci publik disimpan di memori server selama sesi browser. Distribusi kunci publik ke pihak
 lain berada di luar lingkup penelitian.

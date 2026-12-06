@@ -160,7 +160,15 @@ def hapus_paket(img, paket, **_):
 
 
 def ubah_isi_paket(img, paket, **_):
-    return citra.simpan_citra(img, _paket_baru(paket, ubah_ecdsa=True, ubah_pqc=True))
+    """Metadata di paket diubah (nama berkas asal diganti), tanda tangan dibiarkan utuh.
+
+    Nama berkas ikut ditandatangani lewat pesan M, sehingga perubahan ini harus terdeteksi.
+    (Perusakan tanda tangan sudah diuji pada dua kasus pemalsuan sebagian.)
+    """
+    isi = citra.urai_paket(paket)
+    nama_lain = "diubah_" + (isi.nama_berkas or "citra.jpg")
+    return citra.simpan_citra(img, citra.buat_paket(isi.kombinasi, nama_lain, isi.nilai_hash,
+                                                    isi.sig_ecdsa, isi.sig_pqc))
 
 
 def tukar_paket(img, paket, paket_citra_lain=None, **_):
@@ -188,7 +196,8 @@ def tandatangani_ulang_kunci_penyerang(img, paket, **_):
     isi = citra.urai_paket(paket)
     kunci_penyerang = hybrid.bangkitkan_kunci(isi.kombinasi)
     nilai_hash = citra.hitung_hash(img)
-    sig_e, sig_p = hybrid.tandatangani(nilai_hash, kunci_penyerang)
+    pesan = citra.hitung_pesan(isi.kombinasi, isi.nama_berkas, nilai_hash)
+    sig_e, sig_p = hybrid.tandatangani(pesan, kunci_penyerang)
     return citra.simpan_citra(img, citra.buat_paket(isi.kombinasi, isi.nama_berkas, nilai_hash, sig_e, sig_p))
 
 
@@ -229,7 +238,8 @@ def serangan_kunci_ecdsa_bocor(img, paket, ecdsa_privat):
     kunci_penyerang = hybrid.bangkitkan_kunci(isi.kombinasi)
     kunci_penyerang["ecdsa_privat"] = ecdsa_privat        # kunci ECDSA curian
     kunci_penyerang["ecdsa_publik"] = ecdsa_privat.public_key()
-    sig_e, sig_p = hybrid.tandatangani(nilai_hash, kunci_penyerang)
+    pesan = citra.hitung_pesan(isi.kombinasi, isi.nama_berkas, nilai_hash)
+    sig_e, sig_p = hybrid.tandatangani(pesan, kunci_penyerang)
     paket_palsu = citra.buat_paket(isi.kombinasi, isi.nama_berkas, nilai_hash, sig_e, sig_p)
     return citra.sisipkan_paket(data_palsu, paket_palsu)
 

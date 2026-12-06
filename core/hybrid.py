@@ -25,8 +25,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 
 from core.kombinasi import KOMBINASI
 
-# Hash sudah dihitung di citra.py, jadi ECDSA diberi tahu bahwa data yang
-# masuk sudah berupa hash SHA-256 (32 byte) dan tidak di-hash ulang.
+# Pesan M sudah berupa hasil SHA-256 (32 byte, dihitung di citra.hitung_pesan), jadi ECDSA
+# diberi tahu bahwa data yang masuk sudah di-hash dan tidak di-hash ulang.
 ECDSA_ALGO = ec.ECDSA(Prehashed(hashes.SHA256()))
 
 KURVA_ECDSA = {"P-256": ec.SECP256R1, "P-384": ec.SECP384R1, "P-521": ec.SECP521R1}
@@ -79,7 +79,7 @@ def kunci_publik_dari(kunci):
 
 
 def tandatangani(hash_citra, kunci, waktu=None):
-    """Nilai hash yang SAMA ditandatangani terpisah oleh ECDSA dan PQC."""
+    """Pesan M yang SAMA (32 byte, dari citra.hitung_pesan) ditandatangani terpisah oleh ECDSA dan PQC."""
     t0 = time.perf_counter()
     sig_ecdsa = kunci["ecdsa_privat"].sign(hash_citra, ECDSA_ALGO)
     t_ecdsa = _ms(t0)
