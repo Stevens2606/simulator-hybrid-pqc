@@ -273,6 +273,8 @@ def jalankan(batas, ulang, folder):
     cek_kondisi_laptop()
 
     urutan = list(KOMBINASI)
+    # CATATAN SIDANG: urutan kombinasi diacak dengan seed tetap (SEED = 42): hasilnya acak tetapi selalu sama bila diulang.
+    # Tujuannya mengurangi bias urutan (mis. CPU makin panas di akhir). Samakan alasannya dengan Bab III.
     random.Random(SEED).shuffle(urutan)
 
     target = len(sampel) * ulang
@@ -289,6 +291,8 @@ def jalankan(batas, ulang, folder):
     for no, kode in enumerate(urutan, 1):
         path = folder_mentah / f"{nama_file(kode)}.csv"
         lama = sudah_ada[kode]
+        # CATATAN SIDANG: mekanisme melanjutkan. Pasangan (nama citra, nomor ulangan) yang sudah ada di CSV dianggap selesai
+        # dan dilewati, jadi pengujian yang terhenti cukup dijalankan ulang dengan perintah yang sama.
         selesai = {(b["citra"], int(b["ulangan"])) for b in lama}
         if len(selesai) >= target:
             print(f"[{no}/{len(urutan)}] {kode}: sudah lengkap, dilewati")
@@ -305,6 +309,8 @@ def jalankan(batas, ulang, folder):
         random.Random(f"{SEED}:{kode}").shuffle(urutan_citra)
 
         # pemanasan 1 kali, hasilnya dibuang
+        # Pemanasan (warm-up): satu putaran dibuang agar biaya awal (inisialisasi pustaka, cache) tidak mengotori
+        # pengukuran pertama.
         satu_pengukuran(citra.buka_citra(str(path_citra(urutan_citra[0]))), kode)
 
         with open(path, "a", newline="", encoding="utf-8") as f:
@@ -316,6 +322,8 @@ def jalankan(batas, ulang, folder):
                     continue
                 img = citra.buka_citra(str(path_citra(d)))
                 for r in belum:
+                    # Setiap pengulangan membangkitkan kunci BARU, lalu menandatangani dan memverifikasi. Jadi waktu keygen,
+                    # tanda tangan, dan verifikasi diukur pada setiap pengulangan, dengan ECDSA dan PQC dicatat terpisah.
                     kunci, wk, info, hasil = satu_pengukuran(img, kode)
                     baris = susun_baris(kode, d, r, kunci, wk, info, hasil)
                     w.writerow(baris)

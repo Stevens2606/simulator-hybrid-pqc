@@ -57,6 +57,8 @@ def jalankan(batas=None):
     hash_sama = defaultdict(lambda: [0, 0])   # kombinasi -> [sama, total]
     mulai = time.time()
 
+    # CATATAN SIDANG: per kombinasi diuji 30 citra x 13 kasus (1 normal + 5 manipulasi citra + 7 manipulasi tanda tangan).
+    # 17 kombinasi x 30 citra x 13 kasus = 6.630 pengujian. Kunci dibangkitkan SEKALI per kombinasi.
     for kombinasi in KOMBINASI:
         print(f"Menguji {kombinasi} ...", flush=True)
         kunci = hybrid.bangkitkan_kunci(kombinasi)
@@ -68,6 +70,8 @@ def jalankan(batas=None):
             img_asli = citra.buka_citra(str(d["path"]))
             jpeg_ttd, _ = proses.tandatangani_citra(img_asli, kunci)
             img_ttd = citra.buka_citra(jpeg_ttd)      # dibaca ulang dari byte (seolah diunduh)
+            # Cek tambahan skenario normal: bila segmen paket dicabut, byte berkas bertanda tangan harus SAMA PERSIS
+            # dengan berkas asli. Ini bukti penanaman paket tidak mengubah data gambar (17 x 30 = 510 berkas).
             sama = (citra.cabut_paket(jpeg_ttd) == img_asli.berkas_jpeg
                     and citra.hitung_hash(img_ttd) == citra.hitung_hash(img_asli))
             hash_sama[kombinasi][0] += sama
@@ -76,6 +80,7 @@ def jalankan(batas=None):
 
         # 2) jalankan semua kasus untuk setiap citra
         for i, (d, jpeg_ttd, img_ttd, paket, sama) in enumerate(bertanda):
+            # Paket dari citra BERIKUTNYA (melingkar) dipakai untuk uji "penukaran paket dari citra lain".
             paket_lain = bertanda[(i + 1) % len(bertanda)][3]
             # skenario normal memakai file JPEG bertanda tangan apa adanya (tanpa disimpan ulang)
             kasus = [("Normal", "Tanpa perubahan", jpeg_ttd, "VALID")]
@@ -88,6 +93,8 @@ def jalankan(batas=None):
             for skenario, jenis, data_file, harapan in kasus:
                 hasil = proses.verifikasi_citra(citra.buka_citra(data_file), kunci_publik)
                 status = status_dari(hasil)
+                # Lulus bila status hasil SAMA dengan harapan. Pada skenario normal harapannya VALID; pada semua
+                # manipulasi harapannya TIDAK VALID, jadi "sesuai" tidak sama dengan "VALID".
                 sesuai = status == harapan
                 for kumpulan, kunci_ring in ((ringkasan, (kombinasi, skenario)),
                                              (per_jenis, (kombinasi, jenis))):

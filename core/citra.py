@@ -19,7 +19,7 @@
 #
 # Isi segmen APP15 (semua bilangan big-endian):
 #   "HybridSignature\0"   16 byte, penanda
-#   versi                  1 byte  (= 3)
+#   versi                  1 byte  (= 4, VERSI_PAKET)
 #   panjang nama           1 byte  | nama kombinasi (UTF-8)
 #   panjang nama berkas    2 byte  | nama berkas citra asal (UTF-8)
 #   nilai hash SHA-256    32 byte  (panjang tetap)
@@ -51,6 +51,8 @@ from pathlib import Path
 from PIL import Image
 
 KUNCI_METADATA = "HybridSignature"
+# CATATAN SIDANG: naik dari 3 ke 4 karena nama kombinasi dan nama berkas ikut masuk pesan M.
+# urai_paket() menolak versi lain, jadi berkas versi lama dinyatakan paket tidak dikenal.
 VERSI_PAKET = 4                                       # 1 = JSON, 2-3 = metadata belum ikut ditandatangani
 
 PENANDA_SEGMEN = 0xEF                                 # APP15 (marker FFEF)
@@ -113,8 +115,13 @@ def _pecah_segmen_awal(data):
         while i + 1 < len(data) and data[i + 1] == 0xFF:   # byte pengisi FF yang boleh berulang
             i += 1
         penanda = data[i + 1]
+        # Penanda JPEG: E0 sampai EF = segmen APP0-APP15, FE = komentar (COM). Pembacaan berhenti di segmen
+        # pertama yang BUKAN keduanya (mis. tabel kuantisasi). Jadi data gambar tidak pernah diurai atau diubah,
+        # dan paket selalu ditanam di antara header (JFIF/EXIF) dan tabel kuantisasi.
         if not (0xE0 <= penanda <= 0xEF or penanda == 0xFE):
             return segmen, awal
+        # Dua byte setelah penanda = panjang segmen (big-endian, ">H"). Panjang ini sudah mencakup
+        # dua byte kolom panjang itu sendiri, makanya akhir segmen = i + 2 + panjang.
         panjang = struct.unpack(">H", data[i + 2:i + 4])[0]
         akhir = i + 2 + panjang
         if panjang < 2 or akhir > len(data):
@@ -124,6 +131,8 @@ def _pecah_segmen_awal(data):
     return segmen, i
 
 
+# Segmen dianggap milik kita bila penandanya APP15 DAN isinya diawali "HybridSignature\0".
+# APP15 dipilih supaya tidak bentrok dengan APP0 (JFIF) dan APP1 (EXIF).
 def _segmen_kita(penanda, isi):
     return penanda == PENANDA_SEGMEN and isi.startswith(ID_SEGMEN)
 
@@ -136,6 +145,9 @@ def cabut_paket(data_jpeg):
     """
     data = _byte_berkas(data_jpeg)
     segmen, _ = _pecah_segmen_awal(data)
+    # CATATAN SIDANG: kunci reversibilitas. Yang dicari hanya rentang byte (awal, akhir) tiap segmen paket.
+    # Berkas dipotong DI RENTANG ITU SAJA dan sisanya disambung apa adanya, tanpa disusun ulang.
+    # Itu sebabnya cabut_paket(sisipkan_paket(x)) == x dan hash sebelum/sesudah ditanam sama.
     potong = [(a, b) for a, b, p, isi in segmen if _segmen_kita(p, isi)]
     if not potong:
         return data
@@ -147,6 +159,7 @@ def cabut_paket(data_jpeg):
     return b"".join(hasil)
 
 
+# Format satu segmen JPEG: FF EF | panjang 2 byte (= panjang isi + 2) | isi.
 def _buat_segmen(isi):
     return b"\xff" + bytes([PENANDA_SEGMEN]) + struct.pack(">H", len(isi) + 2) + isi
 
@@ -164,6 +177,8 @@ def sisipkan_paket(data_jpeg, paket=None):
     if len(paket) > MAKS_PAKET:
         raise ValueError(f"Paket {len(paket)} byte melebihi kapasitas satu segmen ({MAKS_PAKET} byte)")
     _, posisi = _pecah_segmen_awal(dasar)
+    # CATATAN SIDANG: paket diselipkan di `posisi` (setelah JFIF/EXIF, sebelum tabel kuantisasi). Gambar tidak
+    # didekode dan tidak dikompres ulang, sehingga data gambar identik byte demi byte dengan aslinya.
     return dasar[:posisi] + _buat_segmen(ID_SEGMEN + paket) + dasar[posisi:]
 
 
@@ -174,6 +189,10 @@ def hitung_hash(sumber):
     sumber: bytes berkas JPEG, atau citra hasil buka_citra(). Segmen paket (bila ada)
     dicabut dulu, sehingga hasilnya sama saat penandatanganan dan saat verifikasi.
     """
+    # CATATAN SIDANG: inti jaminan integritas. H = SHA-256 atas SELURUH byte berkas, kecuali segmen paket.
+    # Saat menandatangani, berkas belum punya paket; saat memverifikasi, paket dicabut dulu.
+    # Maka H sama bila berkas tidak berubah. Perubahan SATU byte di mana pun di luar segmen paket
+    # (piksel maupun metadata lain) menghasilkan H yang sama sekali berbeda.
     return hashlib.sha256(cabut_paket(_byte_berkas(sumber))).digest()
 
 
@@ -186,6 +205,8 @@ def _kepala_paket(kombinasi, nama_berkas):
         raise ValueError("Nama kombinasi terlalu panjang")
     if len(berkas) > 0xFFFF:
         raise ValueError("Nama berkas terlalu panjang")
+    # Susunan kepala: [versi 1 byte][panjang nama kombinasi 1 byte][nama][panjang nama berkas 2 byte][nama berkas].
+    # Bagian ini dipakai SAMA PERSIS di paket dan di pesan M. Path(...).name membuang folder; hanya nama berkas yang dicatat.
     return (struct.pack(">BB", VERSI_PAKET, len(nama)) + nama
             + struct.pack(">H", len(berkas)) + berkas)
 
@@ -198,6 +219,10 @@ def hitung_pesan(kombinasi, nama_berkas, nilai_hash):
     """
     if len(nilai_hash) != PANJANG_HASH:
         raise ValueError("Nilai hash harus 32 byte")
+    # CATATAN SIDANG: mengapa yang ditandatangani M, bukan H langsung? Supaya nama kombinasi dan nama berkas di paket
+    # ikut terlindungi: bila salah satunya diubah, M berubah dan tanda tangan tidak cocok.
+    # ID_SEGMEN di depan berfungsi sebagai pemisah domain (domain separation), sehingga hash ini tidak
+    # bisa tertukar dengan hash SHA-256 untuk keperluan lain.
     return hashlib.sha256(ID_SEGMEN + _kepala_paket(kombinasi, nama_berkas) + bytes(nilai_hash)).digest()
 
 
@@ -209,6 +234,8 @@ def buat_paket(kombinasi, nama_berkas, nilai_hash, sig_ecdsa, sig_pqc):
         raise ValueError("Tanda tangan ECDSA terlalu panjang")
     return (_kepala_paket(kombinasi, nama_berkas)
             + bytes(nilai_hash)
+            # ">H" = bilangan tanpa tanda 2 byte (sigma1 ECDSA jauh di bawah 65.535 byte);
+            # ">I" = 4 byte, karena sigma2 bisa puluhan ribu byte (SLH-DSA-256f: 49.856 byte).
             + struct.pack(">H", len(sig_ecdsa)) + sig_ecdsa
             + struct.pack(">I", len(sig_pqc)) + sig_pqc)
 
@@ -242,6 +269,9 @@ def urai_paket(paket):
         i += n_p
     except (struct.error, UnicodeDecodeError) as e:
         raise ValueError(f"Paket rusak: {e}") from e
+    # Pemeriksaan akhir: semua bagian harus ada, panjang tiap bagian sama dengan kolom panjangnya, dan
+    # posisi i harus tepat di ujung paket (tidak ada byte sisa). Gagal -> ValueError -> verifikasi
+    # menyatakan TIDAK VALID dengan alasan paket rusak atau tidak lengkap.
     if (not kombinasi or len(nilai_hash) != PANJANG_HASH or n_e == 0 or n_p == 0
             or len(sig_ecdsa) != n_e or len(sig_pqc) != n_p or i != len(paket)):
         raise ValueError("Paket tidak lengkap")
@@ -249,6 +279,8 @@ def urai_paket(paket):
 
 
 # ---------------------------------------------------------------- membaca paket
+# Mengembalikan SEMUA paket supaya proses.verifikasi_citra bisa mendeteksi paket ganda
+# (Tabel 3.13 kondisi 1). Berkas yang bukan JPEG atau rusak dianggap tidak punya paket (daftar kosong).
 def baca_semua_paket(sumber):
     """Mengambil isi SEMUA segmen APP15 "HybridSignature" (daftar bytes, urut dari depan).
 

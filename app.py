@@ -47,13 +47,21 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 from core import proses
 
 KOMBINASI = proses.KOMBINASI   # daftar 17 kombinasi, diambil lewat proses.py
+# K1-K17 = nomor urut entri di core/kombinasi.py (Tabel 3.11). Nomor ini hanya label tampilan;
+# yang tertulis di paket dan di pesan M adalah kode lengkapnya (mis. "ECDSA-P256+Falcon-512").
 KODE_K = {kode: f"K{i}" for i, kode in enumerate(KOMBINASI, 1)}   # urutan sama dengan Tabel 3.11
 
 app = Flask(__name__)
+# CATATAN SIDANG: kunci penanda cookie sesi dibuat ACAK setiap server dinyalakan. Akibatnya setiap server di-restart,
+# semua sesi lama tidak berlaku dan pasangan kunci di memori hilang. Citra yang ditandatangani sebelum
+# restart tidak bisa diverifikasi lagi di halaman External File Verification sampai kunci baru dibangkitkan.
+# Distribusi dan penyimpanan kunci publik antarpihak berada di luar lingkup penelitian.
 app.secret_key = secrets.token_hex(16)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024   # batas unggah 30 MB
 app.jinja_env.globals["zip"] = zip                    # dipakai template untuk menandai karakter hash yang berbeda
 
+# Penyimpanan sesi ada di MEMORI proses Python (tanpa basis data): hilang saat server berhenti.
+# Cukup untuk simulator demonstrasi; bukan rancangan untuk produksi.
 _SESI = {}                     # {kode_sesi: data sesi}, hanya di memori server
 _BATCH = {}                    # {kode_sesi: status uji banyak citra}, dijalankan di thread terpisah
 MAKS_CITRA_PER_SESI = 20       # agar memori server tidak penuh
@@ -315,6 +323,8 @@ app.jinja_env.globals["en_manipulasi"] = lambda nama: MANIPULASI_EN.get(nama, na
 # ---------------------------------------------------------------- bantuan
 def sesi():
     """Mengambil data sesi milik browser ini (membuat baru jika belum ada)."""
+    # Cookie Flask hanya berisi kode acak pengenal sesi. Isi sesi (kunci privat, citra, hasil ukur)
+    # tinggal di server, jadi kunci privat tidak pernah dikirim ke browser.
     kode = session.get("kode")
     if kode not in _SESI:
         kode = secrets.token_hex(8)
@@ -324,6 +334,8 @@ def sesi():
     return _SESI[kode]
 
 
+# Pembangkitan kunci dilakukan sekali per kombinasi per sesi (saat kombinasi itu pertama dipakai),
+# lalu dipakai ulang untuk semua citra di sesi itu. Waktunya disimpan di s["keygen_ms"].
 def kunci_untuk(s, kombinasi):
     """Kunci dibangkitkan satu kali per kombinasi per sesi."""
     if kombinasi not in s["kunci"]:
@@ -404,6 +416,13 @@ def sign():
         kombinasi = request.form.get("kombinasi")
         if not berkas or not berkas.filename:
             pesan = "Please choose an image file first."
+        # CATATAN SIDANG: alur sign() dari unggah sampai status.
+        #   1) validasi masukan: ada berkas -> ekstensi .jpg/.jpeg -> kombinasi dikenal -> terbaca sebagai citra
+        #   2) kunci_untuk(): ambil/buat pasangan kunci kombinasi itu
+        #   3) proses.tandatangani_citra(): hash -> pesan M -> sigma1 + sigma2 -> paket -> tanam ke JPEG
+        #   4) proses.verifikasi_citra(): hasil langsung diverifikasi lagi sebagai uji mandiri
+        #   5) dict `hasil` (ukuran, waktu, hash) disimpan di sesi dan ditampilkan oleh sign.html
+        # Catatan: pengecekan di langkah 1 hanya melihat EKSTENSI nama berkas.
         elif Path(berkas.filename).suffix.lower() not in (".jpg", ".jpeg"):
             pesan = "Unsupported image format. Please upload a JPEG file."
         elif kombinasi not in KOMBINASI:
@@ -418,6 +437,8 @@ def sign():
             if img is not None:
                 kunci = kunci_untuk(s, kombinasi)
                 jpeg_ttd, info = proses.tandatangani_citra(img, kunci, nama_berkas=berkas.filename)
+                # Berkas hasil dibuka ulang dari byte-nya (seolah diunduh penerima), lalu diverifikasi dengan kunci PUBLIK saja.
+                # Dari sini diambil waktu verifikasi (waktu_cek_ttd_ms) yang ditampilkan di halaman Sign Image.
                 cek = proses.verifikasi_citra(proses.buka_citra(jpeg_ttd), kunci_publik_sesi(s))
                 hasil = {
                     "id": secrets.token_hex(4),
@@ -529,6 +550,9 @@ def verifikasi():
             kunci_ecdsa = None
             if jenis in proses.MANIPULASI_DEMO:
                 kunci_ecdsa = s["kunci"][dipilih["info"]["kombinasi"]]["ecdsa_privat"]
+            # CATATAN SIDANG: alur verifikasi di halaman ini. Berkas yang SUDAH bertanda tangan dimanipulasi (meniru gangguan
+            # di perjalanan), lalu diverifikasi oleh penerima dengan kunci publik sesi. Hash sisi pengirim
+            # (hash_ttd) dan hash sisi penerima (hash_uji) ditampilkan berdampingan untuk dibandingkan.
             data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain, parameter, kunci_ecdsa)
             img_uji = proses.buka_citra(data_uji)
             hasil = ringkas_verifikasi(proses.verifikasi_citra(img_uji, kunci_publik_sesi(s)))
@@ -542,6 +566,7 @@ def verifikasi():
                 # hash di paket ditulis penyerang untuk citra palsu, jadi cocok dengan berkas palsu itu
                 hasil["alasan"] += (" In this simulation the hash in the package was written by the attacker "
                                     "for the forged image, so a matching hash does not mean the image is original.")
+            # Harapan: tanpa manipulasi -> VALID; ada manipulasi -> INVALID. Antarmuka membandingkan hasil dengan harapan ini.
             hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"
             s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
             s["uji_asal"] = dipilih["file"]      # berkas bertanda tangan sebelum gangguan
@@ -607,6 +632,9 @@ def eksternal():
             if img is not None:
                 paket_info = proses.info_paket(img)      # None bila paket tidak ada atau rusak
                 ada_paket = proses.ada_paket(img)        # membedakan "tidak ada" dan "rusak"
+                # CATATAN SIDANG: External File Verification memakai kunci publik milik SESI INI saja (kunci yang dibangkitkan simulator).
+                # Berkas dari pihak lain hanya bisa diverifikasi bila kunci publiknya ada di sesi. Pengelolaan dan
+                # distribusi kunci publik berada di luar lingkup penelitian.
                 hasil = ringkas_verifikasi(proses.verifikasi_citra(img, kunci_publik_sesi(s)))
                 hasil["nama"] = berkas.filename
                 hasil["hash_uji"] = proses.hash_hex(img)

@@ -55,6 +55,12 @@ def tandatangani_citra(img, kunci, nama_berkas=None):
     nama = nama_berkas if nama_berkas is not None else getattr(img, "nama_berkas", "")
     t0 = time.perf_counter()
 
+    # CATATAN SIDANG: urutan penandatanganan.
+    #   1) H = SHA-256 byte berkas asli             (citra.hitung_hash)
+    #   2) M = SHA-256(penanda|versi|kombinasi|nama berkas|H)  (citra.hitung_pesan)
+    #   3) sigma1 = ECDSA(M), sigma2 = PQC(M)       (hybrid.tandatangani)
+    #   4) paket biner disusun, lalu ditanam di segmen APP15 JPEG (citra.buat_paket, citra.simpan_citra)
+    # Pembagian waktu: t0-t1 = langkah 1-2, t1-t2 = langkah 3, t2-t3 = langkah 4.
     nilai_hash = citra.hitung_hash(img)                                # H: hash byte berkas
     pesan = citra.hitung_pesan(kunci["kombinasi"], nama, nilai_hash)  # M: H + metadata paket
     t1 = time.perf_counter()
@@ -113,6 +119,15 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
              "waktu_baca_hash_ms": None, "waktu_cek_ttd_ms": None,
              "waktu_verifikasi_ecdsa_ms": None, "waktu_verifikasi_pqc_ms": None}
 
+    # CATATAN SIDANG: urutan pemeriksaan verifikasi. Status awal selalu TIDAK VALID; hanya satu jalur yang
+    # menghasilkan VALID. Urutannya:
+    #   a) tidak ada paket                      -> TIDAK VALID
+    #   b) lebih dari satu paket                -> TIDAK VALID
+    #   c) paket tidak bisa diurai (rusak)      -> TIDAK VALID
+    #   d) kunci publik kombinasi itu tidak ada -> TIDAK VALID
+    #   e) hitung H' dan M' dari berkas yang DITERIMA, lalu periksa sigma1, sigma2, dan H tersimpan == H'
+    # Variabel hasil (dict) berisi status, alasan, hash_tersimpan (dari paket), hash_dihitung (H'),
+    # ecdsa_cocok, pqc_cocok, dan waktu-waktunya.
     daftar_paket = citra.baca_semua_paket(img)
     paket = daftar_paket[0] if len(daftar_paket) == 1 else None
 
@@ -154,6 +169,10 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):
                 hasil["ecdsa_cocok"] = cek["ecdsa"]
                 hasil["pqc_cocok"] = cek["pqc"]
 
+                # CATATAN SIDANG: keputusan akhir: VALID = sigma1 cocok AND sigma2 cocok AND hash di paket == H'.
+                # Pemeriksaan hash tersimpan perlu dipisah: M' disusun dari H' (hasil hitung ulang), bukan dari hash
+                # di paket. Jadi bila penyerang hanya mengubah nilai hash di paket, kedua tanda tangan tetap cocok
+                # terhadap M', dan perubahan itu baru ketahuan lewat perbandingan hash_sesuai.
                 if cek["valid"] and hash_sesuai:
                     hasil["status"] = "VALID"
                     hasil["alasan"] = "Citra asli dan tidak berubah sejak ditandatangani."

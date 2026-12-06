@@ -54,6 +54,10 @@ def _simpan_jpeg(img_baru, img_asli, paket):
     sehingga yang berbeda terutama adalah bagian citra yang dimanipulasi.
     """
     buf = io.BytesIO()
+    # Pillow menyimpan tabel kuantisasi JPEG asli di atribut `quantization`; dipakai ulang agar pengaturan
+    # kompresinya sama dengan berkas asli. Meskipun begitu JPEG bersifat lossy, jadi menyimpan ulang
+    # bisa mengubah byte di luar piksel sasaran juga. Itu sebabnya manipulasi citra terdeteksi lewat
+    # hash yang berubah (lihat catatan SATU_PIKSEL_DELTA di atas dan cek_satu_piksel.py).
     tabel = getattr(img_asli, "quantization", None)
     if tabel:
         img_baru.save(buf, format="JPEG", qtables=tabel)
@@ -92,6 +96,7 @@ def ubah_satu_piksel(img, paket, x=None, y=None, delta=SATU_PIKSEL_DELTA):
     """Intensitas satu piksel dinaikkan sebesar delta (diturunkan bila piksel sudah terlalu terang)."""
     arr = _ke_array(img)
     x, y = titik_satu_piksel(arr.shape[1], arr.shape[0], x, y)
+    # Bila piksel sudah terlalu terang (nilai + delta melebihi 255), perubahan dibalik menjadi pengurangan.
     delta = delta if np.max(arr[y, x]) <= 255 - delta else -delta
     arr[y, x] = arr[y, x] + delta
     return _simpan_jpeg(_ke_citra(arr, img.mode), img, paket)
@@ -138,6 +143,8 @@ MANIPULASI_CITRA = {
 
 # ---------- Manipulasi tanda tangan ----------
 
+# XOR dengan 0xFF membalik semua bit pada satu byte, jadi byte itu PASTI berubah.
+# `posisi % len(b)` menjaga indeks tetap di dalam panjang data.
 def _ubah_byte(b, posisi=0):
     b = bytearray(b)
     b[posisi % len(b)] ^= 0xFF
@@ -201,6 +208,8 @@ def tandatangani_ulang_kunci_penyerang(img, paket, **_):
     return citra.simpan_citra(img, citra.buat_paket(isi.kombinasi, isi.nama_berkas, nilai_hash, sig_e, sig_p))
 
 
+# CATATAN SIDANG: jumlah kasus uji per citra = 1 normal + 5 manipulasi citra + 7 manipulasi tanda tangan = 13.
+# Total pengujian fungsional = 17 kombinasi x 30 citra x 13 kasus = 6.630.
 MANIPULASI_TANDA_TANGAN = {
     "Penghapusan paket": hapus_paket,
     "Perubahan isi paket": ubah_isi_paket,
@@ -236,6 +245,8 @@ def serangan_kunci_ecdsa_bocor(img, paket, ecdsa_privat):
     data_palsu = tambah_bercak(img, None)                 # citra palsu, belum berpaket
     nilai_hash = citra.hitung_hash(citra.buka_citra(data_palsu))
     kunci_penyerang = hybrid.bangkitkan_kunci(isi.kombinasi)
+    # Penyerang memakai kunci ECDSA ASLI, jadi sigma1 akan cocok. Sigma2 dibuat dengan kunci PQC milik
+    # penyerang sendiri, sehingga TIDAK cocok dengan kunci publik PQC pengirim -> aturan AND menolak.
     kunci_penyerang["ecdsa_privat"] = ecdsa_privat        # kunci ECDSA curian
     kunci_penyerang["ecdsa_publik"] = ecdsa_privat.public_key()
     pesan = citra.hitung_pesan(isi.kombinasi, isi.nama_berkas, nilai_hash)
