@@ -22,24 +22,14 @@
     <form method="post" class="row g-3 align-items-end">
       <div class="col-lg-5">
         <label for="citra" class="form-label">1. Select sent image</label>
-        {# Menu tertutup: teks pendek (nama citra · kode K · waktu), ditampilkan oleh <span> di atas menu.
-           Saat menu dibuka: daftar berisi teks lengkap (isi asli setiap <option>). #}
-        {% set urutan_kombinasi = KOMBINASI|list %}
-        <div class="pilih-citra">
-          <select class="form-select" id="citra" name="citra">
-          {% for c in daftar|reverse %}
-            {% set k = KOMBINASI[c.info.kombinasi] %}
-            {% set kode_k = 'K' ~ (urutan_kombinasi.index(c.info.kombinasi) + 1) %}
-            <option value="{{ c.id }}"
-                    data-pendek="{{ c.info.nama }} · {{ kode_k }} · {{ c.info.waktu }}"
-                    data-info="{{ k.label }} · {{ kode_k }} · NIST Level {{ k.level_nist }}"
-                    {% if (dipilih and dipilih.id == c.id) or (not dipilih and loop.first) %}selected{% endif %}>{{ c.info.nama }} · {{ k.label }} ({{ kode_k }}, NIST Level {{ k.level_nist }}) · {{ c.info.waktu }}</option>
-          {% endfor %}
-          </select>
-          <span class="teks-pendek" id="teks-pendek" aria-hidden="true"></span>
-        </div>
-        {# Baris kecil: nama kombinasi citra yang sedang dipilih, selalu terlihat walau menu tertutup #}
-        <div id="info-citra" class="small text-muted-custom mt-1"></div>
+        {# Menu dan daftarnya: nama citra · nama kombinasi · NIST Level #}
+        <select class="form-select" id="citra" name="citra">
+        {% for c in daftar|reverse %}
+          {% set k = KOMBINASI[c.info.kombinasi] %}
+          <option value="{{ c.id }}"
+                  {% if (dipilih and dipilih.id == c.id) or (not dipilih and loop.first) %}selected{% endif %}>{{ c.info.nama }} · {{ k.label }} · NIST Level {{ k.level_nist }}</option>
+        {% endfor %}
+        </select>
       </div>
       <div class="col-lg-5">
         <label for="manipulasi" class="form-label">2. Disturbance in transit</label>
@@ -206,37 +196,4 @@
 {% endif %}
 {% endif %}
 
-<style>
-/* Menu "Select sent image": teks pendek ditumpuk di atas menu yang tertutup */
-.pilih-citra { position: relative; }
-.pilih-citra .teks-pendek { display: none; }
-.pilih-citra.aktif select { color: transparent; }                 /* teks asli (panjang) disembunyikan */
-.pilih-citra.aktif select option { color: #212529; }               /* daftar saat dibuka tetap terbaca */
-.pilih-citra.aktif .teks-pendek {
-  display: block; position: absolute; top: 50%; transform: translateY(-50%);
-  left: calc(0.75rem + 1px); right: 2.5rem;                         /* sejajar teks menu, tidak menutupi panah */
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  pointer-events: none;                                             /* klik tetap tembus ke menu */
-}
-</style>
-<script>
-/* Menu "Select sent image": pendek saat tertutup, lengkap saat dibuka. */
-(function () {
-  var pilih = document.getElementById("citra");
-  if (!pilih) return;
-  var pendek = document.getElementById("teks-pendek");
-  var info = document.getElementById("info-citra");
-
-  function perbarui() {                       // isi teks pendek + baris kecil sesuai pilihan
-    var o = pilih.options[pilih.selectedIndex];
-    if (!o) return;
-    pendek.textContent = o.dataset.pendek;
-    if (info) info.textContent = o.dataset.info;
-  }
-
-  pilih.parentNode.classList.add("aktif");    // tanpa JS: menu tetap tampil teks lengkap biasa
-  pilih.addEventListener("change", perbarui);
-  perbarui();
-})();
-</script>
 {% endblock %}
