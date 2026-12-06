@@ -787,14 +787,14 @@ def batch_verifikasi():
     daftar_citra, dilewati = proses.baca_berkas_batch(berkas)
     if not daftar_citra:
         return _tampilkan_kinerja(pesan_verif="No JPEG image could be read from the uploaded files.")
-    # Kunci publik: dari halaman Sign Image (sesi) dan dari Batch Test terakhir.
-    # Bila kombinasi yang sama ada di keduanya, kunci batch dipakai karena ZIP berasal dari batch.
-    kunci_pub = dict(kunci_publik_sesi(s))
+    # Kunci publik: dari Batch Test terakhir dan dari halaman Sign Image (sesi).
+    # Satu kombinasi bisa punya dua pasangan kunci (mis. K1 dipakai di kedua halaman). Keduanya
+    # dicoba, batch lebih dulu karena ZIP biasanya berasal dari batch; kunci tidak lagi saling timpa.
     job = _BATCH.get(session.get("kode"))
-    if job:
-        kunci_pub.update(job["simpan"]["kunci_publik"])
+    kunci_batch = dict(job["simpan"]["kunci_publik"]) if job else {}
+    daftar_kunci = [kunci_batch, kunci_publik_sesi(s)]
     baris = []
-    for nama, hasil in proses.verifikasi_batch(daftar_citra, kunci_pub):
+    for nama, hasil in proses.verifikasi_batch(daftar_citra, daftar_kunci):
         r = ringkas_verifikasi(hasil)
         r["nama"] = nama
         r["kode_k"] = KODE_K.get(r["kombinasi"], "–")
@@ -815,4 +815,7 @@ def reset():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    # debug=False: bila terjadi error saat demo, yang tampil halaman error biasa, bukan
+    # debugger Werkzeug yang memperlihatkan kode. Untuk pengembangan: FLASK_DEBUG=1 python app.py
+    import os
+    app.run(host="127.0.0.1", port=5000, debug=os.environ.get("FLASK_DEBUG") == "1")

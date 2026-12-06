@@ -748,20 +748,49 @@ def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None, sim
     return baris, keygen_ms
 
 
+def verifikasi_dengan_beberapa_kunci(img, daftar_sumber_kunci):
+    """Verifikasi satu citra dengan beberapa sumber kunci publik milik sesi yang sama.
+
+    daftar_sumber_kunci : [{kode_kombinasi: kunci_publik}, ...], urut dari yang diutamakan.
+    Satu kombinasi bisa punya dua pasangan kunci di sesi yang sama (dari halaman Sign Image
+    dan dari Batch Test). Keduanya kunci milik penandatangan yang sama, jadi citra dinyatakan
+    VALID bila cocok dengan salah satunya (seperti gantungan kunci / keyring).
+    Aturan AND tidak berubah: untuk setiap pasangan kunci, ECDSA DAN PQC harus cocok.
+    Bila tidak ada yang VALID, dikembalikan hasil dari sumber pertama yang punya kunci untuk
+    kombinasi tersebut, supaya alasan TIDAK VALID tetap sesuai.
+    """
+    tanpa_kunci = "Kunci publik untuk kombinasi ini tidak tersedia."
+    cadangan = None
+    for sumber in daftar_sumber_kunci:
+        h = verifikasi_citra(img, sumber)
+        if h["status"] == "VALID":
+            return h
+        # simpan hasil gagal pertama; utamakan hasil yang kuncinya memang ada
+        if cadangan is None or (cadangan["alasan"] == tanpa_kunci and h["alasan"] != tanpa_kunci):
+            cadangan = h
+    return cadangan if cadangan is not None else verifikasi_citra(img, {})
+
+
 def verifikasi_batch(daftar_citra, kunci_publik_per_kombinasi):
     """Memverifikasi sekumpulan citra bertanda tangan sekaligus (sisi penerima).
 
     daftar_citra               : [(nama, isi_bytes)] dari baca_berkas_batch()
-    kunci_publik_per_kombinasi : {kode_kombinasi: kunci_publik}; kombinasi tiap citra dibaca dari paketnya
+    kunci_publik_per_kombinasi : {kode_kombinasi: kunci_publik}, ATAU daftar beberapa dict seperti
+                                 itu (lihat verifikasi_dengan_beberapa_kunci); kombinasi tiap citra
+                                 dibaca dari paketnya
     Setiap citra diperiksa dengan verifikasi_citra(), yaitu aturan AND yang sama dengan halaman
     Status and Verification: hash dihitung ulang dari berkas, lalu kedua tanda tangan dicek.
     Mengembalikan [(nama, hasil_verifikasi_citra)] dengan urutan sama seperti daftar_citra.
     """
+    if isinstance(kunci_publik_per_kombinasi, dict):
+        daftar_sumber = [kunci_publik_per_kombinasi]
+    else:
+        daftar_sumber = list(kunci_publik_per_kombinasi)
     hasil = []
     for nama, isi in daftar_citra:
         try:
             img = citra.buka_citra(isi)
         except Exception:                      # sudah dicek di baca_berkas_batch, dijaga sekali lagi
             continue
-        hasil.append((nama, verifikasi_citra(img, kunci_publik_per_kombinasi)))
+        hasil.append((nama, verifikasi_dengan_beberapa_kunci(img, daftar_sumber)))
     return hasil

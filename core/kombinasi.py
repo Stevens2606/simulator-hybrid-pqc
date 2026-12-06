@@ -42,7 +42,7 @@ KOMBINASI = {
         "algoritma": "ML-DSA",
         "level_nist": 5,
     },
-    # ---------------- Falcon (FN-DSA, draft FIPS 206)
+    # ---------------- Falcon (calon FN-DSA / FIPS 206, masih dalam proses penetapan NIST)
     "ECDSA-P256+Falcon-512": {
         "label": "ECDSA P-256 + Falcon-512",
         "pqc": "Falcon-512",
