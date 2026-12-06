@@ -295,7 +295,7 @@ def jelaskan_perubahan(jenis, data_kirim, data_terima):
     Mengembalikan dict: tindakan (kalimat), kesimpulan (kalimat), terukur (daftar kalimat).
     """
     lebar, tinggi = citra.buka_citra(data_kirim).size
-    uraian = manipulasi.uraikan(jenis, lebar, tinggi)
+    uraian = manipulasi.uraikan(jenis, lebar, tinggi, _piksel(data_kirim))
     terukur = []
 
     if data_kirim == data_terima:

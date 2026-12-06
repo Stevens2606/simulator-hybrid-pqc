@@ -180,44 +180,78 @@ MANIPULASI_TANDA_TANGAN = {
 # Hanya menjelaskan APA yang dilakukan setiap manipulasi, memakai parameter yang sama dengan fungsi
 # di atas. Tidak dipakai oleh pengujian dan tidak memengaruhi hasil verifikasi.
 
-_SIMPAN_ULANG = ("then the image was saved again as JPEG with the original quantization tables "
-                 "and the same signature package was put back")
+_SIMPAN_ULANG = ("Then the image was saved again as JPEG with the original quantization tables "
+                 "and the same signature package was put back.")
 
 
-def uraikan(jenis, lebar, tinggi):
+def _nilai_kecerahan_kontras(piksel):
+    """(terendah, tertinggi) setelah ditambah KECERAHAN_DELTA, sama seperti ubah_kecerahan_kontras()."""
+    arr = np.clip(np.asarray(piksel, dtype=np.int32) + KECERAHAN_DELTA, 0, 255)
+    return int(arr.min()), int(arr.max())
+
+
+def uraikan(jenis, lebar, tinggi, piksel=None):
     """Penjelasan satu manipulasi dalam kalimat biasa (Bahasa Inggris, sesuai antarmuka).
 
+    piksel : nilai intensitas citra pengirim (array tinggi x lebar), opsional. Bila diberikan,
+             kalimat memuat nilai piksel sebelum dan sesudah diubah.
     Mengembalikan dict: teks (kalimat), titik (x, y) yang diubah atau None,
     area (x0, y0, x1, y1) yang diubah atau None (x1, y1 tidak termasuk).
     """
     if jenis in (None, "", "tanpa"):
         return {"teks": "Nothing was changed in transit.", "titik": None, "area": None}
+
     if jenis == "Perubahan satu piksel":
         x, y = lebar // 2, tinggi // 2
-        return {"teks": (f"The pixel at the centre of the image (x = {x}, y = {y}) was changed by "
-                         f"{SATU_PIKSEL_DELTA} intensity levels out of 256, {_SIMPAN_ULANG}. Saving as JPEG "
-                         f"spreads this small change to nearby pixels and causes tiny rounding changes "
-                         f"elsewhere, so the value of that exact pixel may end up almost the same."),
+        if piksel is not None:
+            lama = int(piksel[y, x])
+            delta = SATU_PIKSEL_DELTA if lama <= 255 - SATU_PIKSEL_DELTA else -SATU_PIKSEL_DELTA
+            nilai = f"from {lama} to {lama + delta} ({delta:+d} intensity levels out of 256)"
+        else:
+            nilai = f"by {SATU_PIKSEL_DELTA} intensity levels out of 256"
+        return {"teks": (f"One pixel was changed: the pixel at the centre of the image (x = {x}, y = {y}) "
+                         f"was changed {nilai}. {_SIMPAN_ULANG} Saving as JPEG spreads this small change "
+                         f"to nearby pixels and causes tiny rounding changes elsewhere, so the value of "
+                         f"that exact pixel may end up almost the same."),
                 "titik": (x, y), "area": None}
+
     if jenis == "Penambahan objek (bercak) pada area paru":
         x0, y0 = int(lebar * ROI_POSISI[0]), int(tinggi * ROI_POSISI[1])
-        x1, y1 = x0 + max(1, int(lebar * ROI_UKURAN[0])), y0 + max(1, int(tinggi * ROI_UKURAN[1]))
-        return {"teks": (f"A bright patch was added in the lung area: pixels in x {x0}\u2013{x1 - 1}, "
-                         f"y {y0}\u2013{y1 - 1} were made {ROI_DELTA} levels brighter, {_SIMPAN_ULANG}."),
+        w, h = max(1, int(lebar * ROI_UKURAN[0])), max(1, int(tinggi * ROI_UKURAN[1]))
+        x1, y1 = x0 + w, y0 + h
+        return {"teks": (f"A bright patch was added in the lung area: a rectangle of {w} \u00d7 {h} pixels "
+                         f"({ROI_UKURAN[0]:.0%} of the image width and height) with its top-left corner at "
+                         f"x = {x0}, y = {y0} ({ROI_POSISI[0]:.0%} from the left edge, "
+                         f"{ROI_POSISI[1]:.0%} from the top edge), covering x {x0}\u2013{x1 - 1} and "
+                         f"y {y0}\u2013{y1 - 1}. Every pixel in it was made {ROI_DELTA} levels brighter "
+                         f"(values above 255 are kept at 255). {_SIMPAN_ULANG}"),
                 "titik": None, "area": (x0, y0, x1, y1)}
+
     if jenis == "Perubahan kecerahan dan kontras":
-        return {"teks": (f"All pixels were made {KECERAHAN_DELTA} levels brighter and the contrast was "
-                         f"stretched to the full range 0\u2013255, {_SIMPAN_ULANG}."),
-                "titik": None, "area": None}
+        teks = (f"Brightness and contrast were changed in two steps: (1) all pixels were made "
+                f"{KECERAHAN_DELTA} levels brighter (values above 255 are kept at 255); "
+                f"(2) the contrast was stretched so that the darkest value becomes 0 and the brightest "
+                f"value becomes 255.")
+        if piksel is not None:
+            lo, hi = _nilai_kecerahan_kontras(piksel)
+            teks += (f" For this image, after step 1 the values ranged from {lo} to {hi}, and step 2 "
+                     f"stretched this range back to 0\u2013255, so the net change of each pixel is "
+                     f"smaller than {KECERAHAN_DELTA} levels.")
+        return {"teks": f"{teks} {_SIMPAN_ULANG}", "titik": None, "area": None}
+
     if jenis == "Pemotongan (cropping)":
         p = POTONG_PIKSEL
-        return {"teks": (f"{p} pixels were cut from every edge, so the image size becomes "
-                         f"{lebar - 2 * p} \u00d7 {tinggi - 2 * p} pixels, {_SIMPAN_ULANG}."),
+        return {"teks": (f"The image was cropped: {p} pixels were removed from each of the four edges "
+                         f"(top, bottom, left, and right), so the image size becomes "
+                         f"{lebar - 2 * p} \u00d7 {tinggi - 2 * p} pixels. {_SIMPAN_ULANG}"),
                 "titik": None, "area": None}
+
     if jenis == "Kompresi ulang JPEG":
-        return {"teks": (f"The image was compressed again as JPEG with quality {JPEG_KUALITAS} without "
-                         f"changing any pixel on purpose, then the same signature package was put back."),
+        return {"teks": (f"The image was saved again as a new JPEG file with quality {JPEG_KUALITAS} "
+                         f"(q{JPEG_KUALITAS}) instead of the original quantization tables, without changing "
+                         f"any pixel on purpose. Then the same signature package was put back."),
                 "titik": None, "area": None}
+
     teks = {
         "Penghapusan paket": "The signature package was removed from the file. The image was not changed.",
         "Perubahan isi paket": ("One byte in the middle of \u03c3\u2081 (ECDSA) and one byte in the middle "
