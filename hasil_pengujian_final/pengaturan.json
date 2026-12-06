@@ -1,0 +1,75 @@
+{
+  "ulang": 10,
+  "n_citra": 30,
+  "seed": 42,
+  "kombinasi": {
+    "ECDSA-P256+ML-DSA-44": {
+      "pqc": "ML-DSA-44",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+ML-DSA-65": {
+      "pqc": "ML-DSA-65",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+ML-DSA-87": {
+      "pqc": "ML-DSA-87",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+Falcon-512": {
+      "pqc": "Falcon-512",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+Falcon-1024": {
+      "pqc": "Falcon-1024",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHA2-128f": {
+      "pqc": "SLH_DSA_PURE_SHA2_128F",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHA2-192f": {
+      "pqc": "SLH_DSA_PURE_SHA2_192F",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHA2-256f": {
+      "pqc": "SLH_DSA_PURE_SHA2_256F",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHA2-128s": {
+      "pqc": "SLH_DSA_PURE_SHA2_128S",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHA2-192s": {
+      "pqc": "SLH_DSA_PURE_SHA2_192S",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHA2-256s": {
+      "pqc": "SLH_DSA_PURE_SHA2_256S",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHAKE-128f": {
+      "pqc": "SLH_DSA_PURE_SHAKE_128F",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHAKE-192f": {
+      "pqc": "SLH_DSA_PURE_SHAKE_192F",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHAKE-256f": {
+      "pqc": "SLH_DSA_PURE_SHAKE_256F",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHAKE-128s": {
+      "pqc": "SLH_DSA_PURE_SHAKE_128S",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHAKE-192s": {
+      "pqc": "SLH_DSA_PURE_SHAKE_192S",
+      "ecdsa": "P-256"
+    },
+    "ECDSA-P256+SLH-DSA-SHAKE-256s": {
+      "pqc": "SLH_DSA_PURE_SHAKE_256S",
+      "ecdsa": "P-256"
+    }
+  }
+}
