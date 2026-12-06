@@ -107,12 +107,22 @@ def angka(x, des=3):
     return s.replace(",", "_").replace(".", ",").replace("_", ".")
 
 
+def angka_en(x, des=3):
+    """Format angka gaya Inggris untuk grafik: 1234.5 -> 1,234.500"""
+    return f"{x:,.{des}f}"
+
+
+# Seluruh gambar laporan berbahasa Inggris (keputusan tim), sehingga label dan format angka
+# pada GRAFIK memakai bahasa dan format Inggris. Tabel CSV/XLSX tetap format Indonesia.
+KAT_EN = {"Kecil": "Small", "Sedang": "Medium", "Besar": "Large"}
+
+
 def format_sumbu(ax, sumbu="y"):
-    """Angka sumbu memakai format Indonesia (koma desimal, titik ribuan)."""
+    """Angka sumbu grafik memakai format Inggris (titik desimal, koma ribuan)."""
     def f(v, _):
         if v <= 0:
             return "0"
-        return angka(v, 0) if v >= 1 and float(v).is_integer() else angka(v, 3 if v < 0.1 else 1)
+        return angka_en(v, 0) if v >= 1 and float(v).is_integer() else angka_en(v, 3 if v < 0.1 else 1)
     poros = ax.yaxis if sumbu == "y" else ax.xaxis
     poros.set_major_formatter(FuncFormatter(f))
     poros.set_minor_formatter(NullFormatter())   # tanpa label "3x10^1" pada skala log
@@ -340,11 +350,11 @@ def batang_per_kategori(ax, hasil, ada, metrik, satuan):
         sd = [hasil.get((k, kat), {}).get(metrik, (0, 0, 0))[1] for k in ada]
         # error bar bawah dipotong agar tidak menembus nol di skala log
         bawah = [min(s, r * 0.999) if r == r else 0 for r, s in zip(rata, sd)]
-        ax.bar(x + (i - 1) * lebar, rata, lebar - 0.03, color=WARNA_KAT[kat], label=f"Kategori {kat}",
+        ax.bar(x + (i - 1) * lebar, rata, lebar - 0.03, color=WARNA_KAT[kat], label=f"{KAT_EN[kat]} images",
                yerr=[bawah, sd], error_kw={"elinewidth": 0.6, "capsize": 1.5, "ecolor": TINTA_2})
     ax.set_yscale("log")
     ax.set_xticks(x, [label_pendek(k) for k in ada], rotation=55, ha="right", fontsize=7.5)
-    ax.set_ylabel(f"{satuan} (ms, skala log)")
+    ax.set_ylabel(f"{satuan} (ms, log scale)")
     ax.legend(loc="upper left", ncol=3, fontsize=8)
     format_sumbu(ax, "y")
 
@@ -353,17 +363,17 @@ def buat_grafik(data, hasil, ada, keluar):
     lebar_fig = max(7.5, 0.5 * len(ada) + 1.5)
 
     # 1 & 2. waktu tanda tangan dan waktu verifikasi (inti kriptografi saja)
-    for nama, metrik, judul in (("grafik_1_waktu_penandatanganan.png", "waktu_tanda_tangan_ms", "Waktu penandatanganan"),
-                                ("grafik_2_waktu_verifikasi.png", "waktu_cek_ttd_ms", "Waktu verifikasi")):
+    for nama, metrik, judul in (("grafik_1_waktu_penandatanganan.png", "waktu_tanda_tangan_ms", "Signing time"),
+                                ("grafik_2_waktu_verifikasi.png", "waktu_cek_ttd_ms", "Verification time")):
         fig, ax = plt.subplots(figsize=(lebar_fig, 4.2))
         batang_per_kategori(ax, hasil, ada, metrik, judul)
         simpan(fig, keluar, nama)
 
     # 3. porsi komponen proses penandatanganan (100%), total ditulis di ujung batang
-    komponen = [("waktu_hash_ms", "Hash berkas", BIRU),
-                ("waktu_ttd_ecdsa_ms", "Penandatanganan ECDSA", ORANYE),
-                ("waktu_ttd_pqc_ms", "Penandatanganan PQC", TOSKA),
-                ("waktu_simpan_ms", "Sisipkan paket APP15", KUNING)]
+    komponen = [("waktu_hash_ms", "File hash", BIRU),
+                ("waktu_ttd_ecdsa_ms", "ECDSA signing", ORANYE),
+                ("waktu_ttd_pqc_ms", "PQC signing", TOSKA),
+                ("waktu_simpan_ms", "Insert APP15 package", KUNING)]
     fig, ax = plt.subplots(figsize=(7.5, 0.32 * len(ada) + 1.4))
     y = np.arange(len(ada))[::-1]
     nilai = np.array([[hasil[(k, "Semua")][m][0] for m, _, _ in komponen] for k in ada])
@@ -374,11 +384,13 @@ def buat_grafik(data, hasil, ada, keluar):
         ax.barh(y, porsi[:, j], 0.7, left=kiri, color=warna, label=label, edgecolor="white", linewidth=1)
         kiri += porsi[:, j]
     for yy, t in zip(y, total):
-        ax.annotate(f"{angka(t, 2)} ms", (100, yy), xytext=(4, 0), textcoords="offset points",
+        ax.annotate(f"{angka_en(t, 2)} ms", (100, yy), xytext=(4, 0), textcoords="offset points",
                     va="center", fontsize=7, color=TINTA)
     ax.set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
     ax.set_xlim(0, 100)
-    ax.set_xlabel("Porsi dari waktu proses penandatanganan (%) — angka di kanan: rata-rata total")
+    # angka di kanan = jumlah rata-rata keempat komponen, sehingga dapat sedikit berbeda dari
+    # waktu proses keseluruhan pada Tabel 4.5 (yang juga memuat penyusunan paket dan overhead lain)
+    ax.set_xlabel("Share of signing process time (%); value at right: sum of the four components")
     ax.grid(axis="y", visible=False)
     ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4, fontsize=7.5)
     simpan(fig, keluar, "grafik_3_komponen_penandatanganan.png")
@@ -392,56 +404,63 @@ def buat_grafik(data, hasil, ada, keluar):
             error_kw={"elinewidth": 0.6, "capsize": 1.5, "ecolor": TINTA_2})
     ax.set_xscale("log")
     ax.set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
-    ax.set_xlabel("Waktu pembangkitan kunci (ms, skala log)")
+    ax.set_xlabel("Key generation time (ms, log scale)")
     ax.grid(axis="y", visible=False)
     format_sumbu(ax, "x")
     simpan(fig, keluar, "grafik_4_waktu_keygen.png")
 
     # 5. ukuran tanda tangan PQC dan pertambahan ukuran file (dua grafik, satu sumbu masing-masing)
-    fig, axs = plt.subplots(1, 2, figsize=(9, 0.32 * len(ada) + 1.4), sharey=True)
-    for ax, (m, judul) in zip(axs, [("sig_pqc_byte", "Tanda tangan PQC (byte, skala log)"),
-                                    ("pertambahan_file_byte", "Pertambahan ukuran file (byte, skala log)")]):
+    # Label kombinasi ditampilkan di sisi kiri KEDUA grafik (arahan pembimbing: tiap grafik
+    # harus bisa dibaca sendiri, tidak meminjam label grafik di sebelahnya).
+    fig, axs = plt.subplots(1, 2, figsize=(11, 0.32 * len(ada) + 1.4))
+    for ax, (m, judul) in zip(axs, [("sig_pqc_byte", "PQC signature size (bytes, log scale)"),
+                                    ("pertambahan_file_byte", "File size increase (bytes, log scale)")]):
         v = [hasil[(k, "Semua")][m][0] for k in ada]
         ax.barh(y, v, 0.6, color=BIRU)
         for yy, vv in zip(y, v):
-            ax.annotate(angka(vv, 0), (vv, yy), xytext=(3, 0), textcoords="offset points",
+            ax.annotate(angka_en(vv, 0), (vv, yy), xytext=(3, 0), textcoords="offset points",
                         va="center", fontsize=6.5, color=TINTA)
         ax.set_xscale("log")
         ax.set_xlabel(judul)
         ax.grid(axis="y", visible=False)
         ax.margins(x=0.25)
         format_sumbu(ax, "x")
-    axs[0].set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
+    for ax in axs:
+        ax.set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
     fig.tight_layout()
     simpan(fig, keluar, "grafik_5_ukuran.png")
 
     # 6. komponen klasik vs pasca-kuantum (tanda tangan dan verifikasi, semua citra)
-    fig, axs = plt.subplots(1, 2, figsize=(9, 0.32 * len(ada) + 1.4), sharey=True)
+    # Label kombinasi ditampilkan di sisi kiri KEDUA grafik (lihat catatan grafik 5).
+    fig, axs = plt.subplots(1, 2, figsize=(11, 0.32 * len(ada) + 1.4))
     for ax, (m_e, m_p, judul) in zip(axs, METRIK_KOMPONEN[1:]):
-        for dy, m, label, warna in ((0.2, m_e, "ECDSA P-256", BIRU), (-0.2, m_p, "Pasca-kuantum", ORANYE)):
+        judul = {"Penandatanganan": "Signing", "Verifikasi": "Verification"}[judul]
+        for dy, m, label, warna in ((0.2, m_e, "ECDSA P-256", BIRU), (-0.2, m_p, "Post-quantum", ORANYE)):
             ax.barh(y + dy, [hasil[(k, "Semua")][m][0] for k in ada], 0.38, color=warna, label=label)
         ax.set_xscale("log")
-        ax.set_xlabel(f"Waktu {judul.lower()} (ms, skala log)")
+        ax.set_xlabel(f"{judul} time (ms, log scale)")
         ax.grid(axis="y", visible=False)
         format_sumbu(ax, "x")
-    axs[0].set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
-    axs[0].legend(loc="lower center", bbox_to_anchor=(1.0, 1.0), ncol=2, fontsize=8)
-    fig.tight_layout()
+    for ax in axs:
+        ax.set_yticks(y, [label_pendek(k) for k in ada], fontsize=7.5)
+    fig.legend(*axs[0].get_legend_handles_labels(), loc="upper center", ncol=2, fontsize=8,
+               bbox_to_anchor=(0.5, 1.0), frameon=False)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
     simpan(fig, keluar, "grafik_6_ecdsa_vs_pqc.png")
 
     # 7. pengaruh ukuran berkas: hash dihitung atas seluruh byte berkas, jadi sumbu x = ukuran berkas.
     #    Satu titik = 1 citra x 1 kombinasi (median 10 pengulangan); warna = kategori resolusi.
     fig, axs = plt.subplots(1, 2, figsize=(9, 3.8))
-    for ax, (m, judul) in zip(axs, [("waktu_hash_ms", "Waktu hash saat penandatanganan (ms)"),
-                                    ("waktu_baca_hash_ms", "Waktu baca paket + hash ulang (ms)")]):
+    for ax, (m, judul) in zip(axs, [("waktu_hash_ms", "Hash time during signing (ms)"),
+                                    ("waktu_baca_hash_ms", "Package read + hash recomputation time (ms)")]):
         for kat in KATEGORI:
             titik = [(r["file_asli_byte"] / 1024, r[m]) for r in data
                      if r["kategori"] == kat and r.get(m) is not None and r["file_asli_byte"]]
             if titik:
                 xs, ys = zip(*titik)
-                ax.scatter(xs, ys, s=12, color=WARNA_KAT[kat], label=f"Kategori {kat}",
+                ax.scatter(xs, ys, s=12, color=WARNA_KAT[kat], label=f"{KAT_EN[kat]} images",
                            edgecolor="white", linewidth=0.4, alpha=0.85)
-        ax.set_xlabel("Ukuran berkas asli (KB)")
+        ax.set_xlabel("Original file size (KB)")
         ax.set_ylabel(judul)
         format_sumbu(ax, "x")
         format_sumbu(ax, "y")
