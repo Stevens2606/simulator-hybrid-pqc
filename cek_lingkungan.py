@@ -1,55 +1,55 @@
-"""Mencatat spesifikasi perangkat dan versi pustaka untuk subbab 3.5.3.
+"""Mencatat spesifikasi perangkat dan versi pustaka untuk subbab 3.4.3.
 
-Cara pakai (di WSL, venv-wsl aktif, dari folder simulator_hybrid):
+Cara pakai (di WSL, venv-wsl aktif, dari folder simulator-hybrid-pqc):
     python cek_lingkungan.py
 """
 
-import platform
-import ssl
-import subprocess
-from importlib.metadata import PackageNotFoundError, version
+import platform  # info sistem
+import ssl  # info OpenSSL
+import subprocess  # menjalankan perintah
+from importlib.metadata import PackageNotFoundError, version  # versi pustaka
 
-import oqs
-import psutil
-
-
-def baca(path, kunci):
-    try:
-        with open(path) as f:
-            for baris in f:
-                if baris.startswith(kunci):
-                    return baris.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    return "-"
+import oqs  # liboqs
+import psutil  # info perangkat
 
 
-def jalankan(perintah):
-    try:
-        return subprocess.run(perintah, capture_output=True, text=True, check=True).stdout.strip()
-    except Exception:
-        return "-"
+def baca(path, kunci):  # membaca satu info dari berkas sistem
+    try:  # coba
+        with open(path) as f:  # buka
+            for baris in f:  # tiap baris
+                if baris.startswith(kunci):  # baris yang dicari?
+                    return baris.split(":", 1)[1].strip()  # ambil nilainya
+    except OSError:  # berkas tidak bisa dibuka
+        pass  # abaikan
+    return "-"  # tanda strip
 
 
-print("=== Perangkat keras (yang terlihat dari WSL) ===")
-print("Prosesor        :", baca("/proc/cpuinfo", "model name"))
-print("Inti fisik      :", psutil.cpu_count(logical=False))
-print("Thread (logis)  :", psutil.cpu_count(logical=True))
-print(f"RAM untuk WSL   : {psutil.virtual_memory().total / 1024**3:.2f} GB")
+def jalankan(perintah):  # menjalankan perintah terminal
+    try:  # coba
+        return subprocess.run(perintah, capture_output=True, text=True, check=True).stdout.strip()  # ambil keluarannya
+    except Exception:  # gagal
+        return "-"  # tanda strip
 
-print("\n=== Sistem operasi ===")
-print("Ubuntu (WSL2)   :", jalankan(["lsb_release", "-ds"]))
-print("Kernel          :", platform.release())
 
-print("\n=== Bahasa dan kompiler ===")
-print("Python          :", platform.python_version())
-print("GCC             :", jalankan(["gcc", "-dumpfullversion"]))
-print("OpenSSL         :", ssl.OPENSSL_VERSION)
+print("=== Perangkat keras (yang terlihat dari WSL) ===")  # judul
+print("Prosesor        :", baca("/proc/cpuinfo", "model name"))  # nama prosesor
+print("Inti fisik      :", psutil.cpu_count(logical=False))  # jumlah inti
+print("Thread (logis)  :", psutil.cpu_count(logical=True))  # jumlah thread
+print(f"RAM untuk WSL   : {psutil.virtual_memory().total / 1024**3:.2f} GB")  # besar RAM
 
-print("\n=== Pustaka ===")
-print("liboqs (C)      :", oqs.oqs_version())
-for paket in ["liboqs-python", "cryptography", "Flask", "Pillow", "numpy", "psutil", "matplotlib"]:
-    try:
-        print(f"{paket:16s}:", version(paket))
-    except PackageNotFoundError:
-        print(f"{paket:16s}: tidak terpasang")
+print("\n=== Sistem operasi ===")  # judul
+print("Ubuntu (WSL2)   :", jalankan(["lsb_release", "-ds"]))  # versi Ubuntu
+print("Kernel          :", platform.release())  # versi kernel
+
+print("\n=== Bahasa dan kompiler ===")  # judul
+print("Python          :", platform.python_version())  # versi Python
+print("GCC             :", jalankan(["gcc", "-dumpfullversion"]))  # versi GCC
+print("OpenSSL         :", ssl.OPENSSL_VERSION)  # versi OpenSSL
+
+print("\n=== Pustaka ===")  # judul
+print("liboqs (C)      :", oqs.oqs_version())  # versi liboqs
+for paket in ["liboqs-python", "cryptography", "Flask", "Pillow", "numpy", "psutil", "matplotlib"]:  # pustaka lain
+    try:  # coba
+        print(f"{paket:16s}:", version(paket))  # tampilkan versi
+    except PackageNotFoundError:  # tidak ada
+        print(f"{paket:16s}: tidak terpasang")  # beri tahu
