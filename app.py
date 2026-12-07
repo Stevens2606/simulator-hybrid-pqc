@@ -10,6 +10,7 @@ Rancangan mengikuti Bab III (subbab 3.6):
   /eksternal       -> External File Verification (F-03)
   /kinerja         -> Performance Comparison     (F-04), termasuk Batch Test (F-05)
                       dan Batch Verification (F-06)
+  /konfigurasi     -> Configuration              (F-07), konfigurasi sistem dan uji pustaka
   /reset           -> menghapus data sesi
 
 Citra tetap berformat JPEG: paket tanda tangan biner (enam data) disisipkan ke metadata JPEG
@@ -824,6 +825,30 @@ def batch_verifikasi():  # fungsinya
     s["verif_batch"] = {"baris": baris, "dilewati": dilewati,  # simpan ringkasan
                         "n_valid": sum(r["status"] == "VALID" for r in baris)}
     return redirect(url_for("kinerja") + "#verif-batch")  # kembali ke halaman
+
+
+# ---------------------------------------------------------------- F-07 Configuration
+@app.route("/konfigurasi", methods=["GET", "POST"])  # halaman konfigurasi
+def konfigurasi():  # fungsinya
+    """Menampilkan konfigurasi sistem dan membuktikan pustaka kriptografi benar-benar dipanggil.
+
+    GET  : menampilkan sistem operasi, versi Python, serta nama, versi, dan lokasi tiap pustaka.
+    POST : menjalankan uji pemanggilan pustaka untuk kombinasi yang dipilih (tombol Run test).
+    """
+    uji, pesan = None, None  # nilai awal
+    dipilih = request.form.get("kombinasi") if request.method == "POST" else None  # kombinasi yang dipilih pengguna
+    if request.method == "POST":  # tombol ditekan?
+        if dipilih not in KOMBINASI:  # pilihan tidak dikenal?
+            pesan = "Please choose one of the listed combinations."  # tolak
+        else:  # pilihan benar
+            try:  # coba jalankan uji
+                uji = proses.uji_pustaka(dipilih)  # bangkitkan kunci, tanda tangani, verifikasi
+            except Exception as e:                 # galat ditampilkan, server tetap berjalan
+                pesan = f"The test could not be run: {type(e).__name__}: {e}"  # tampilkan galatnya
+    return render_template("konfigurasi.html",  # tampilkan halaman
+                           cfg=proses.konfigurasi(),  # konfigurasi sistem dan pustaka
+                           uji=uji, pesan=pesan, dipilih=dipilih,  # hasil uji dan pilihan
+                           kelompok=kombinasi_per_algoritma())  # pilihan kombinasi
 
 
 @app.route("/reset")  # alamat reset

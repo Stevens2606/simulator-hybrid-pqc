@@ -54,6 +54,7 @@ Daftar lengkap ada di `core/kombinasi.py`. Menambah parameter set cukup mengubah
 | Status and Verification | Simulasi pengirim → perjalanan → penerima, dengan atau tanpa gangguan (parameter gangguan dapat diatur, disertai peta perbedaan dan zoom) |
 | External File Verification | Verifikasi berkas JPEG bertanda tangan yang diunggah |
 | Performance Comparison | Perbandingan waktu dan ukuran antarkombinasi, Batch Test, dan Batch Verification |
+| Configuration | Konfigurasi sistem dan pustaka yang dipakai, serta uji pemanggilan pustaka |
 
 Antarmuka berbahasa Inggris. Data hanya disimpan selama sesi (tanpa basis data).
 
@@ -67,6 +68,7 @@ simulator-hybrid-pqc/
 │   ├── hybrid.py          # pembangkitan kunci, tanda tangan, verifikasi (aturan AND)
 │   ├── citra.py           # hash berkas, paket biner, segmen APP15 JPEG
 │   ├── manipulasi.py      # skenario manipulasi citra dan tanda tangan
+│   ├── lingkungan.py      # konfigurasi sistem/pustaka + uji pemanggilan pustaka
 │   └── proses.py          # alur penandatanganan/verifikasi + pengukuran waktu
 ├── templates/             # tampilan HTML (Bootstrap 5)
 ├── sampel/                # 30 citra sampel (Kecil, Sedang, Besar)

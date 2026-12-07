@@ -23,6 +23,7 @@ import numpy as np  # NumPy, mengolah piksel
 from PIL import Image, ImageDraw, ImageFilter  # Pillow, mengolah dan menggambar citra
 
 from core import citra, hybrid, manipulasi  # tiga modul inti
+from core import lingkungan  # pendataan konfigurasi sistem dan uji pemanggilan pustaka
 from core.kombinasi import KOMBINASI  # daftar kombinasi
 
 
@@ -224,6 +225,20 @@ def info_paket(sumber):  # isi paket untuk ditampilkan
 def kunci_publik(kunci_per_kombinasi):  # ambil kunci publik saja
     """{kombinasi: pasangan kunci} -> {kombinasi: kunci publik saja}. Kunci privat tidak ikut."""
     return {k: hybrid.kunci_publik_dari(v) for k, v in kunci_per_kombinasi.items()}  # untuk setiap kombinasi
+
+
+# ---------------------------------------------------------------- konfigurasi dan uji pustaka
+# Dipakai halaman Configuration (F-07) untuk menampilkan konfigurasi sistem dan membuktikan
+# bahwa pustaka kriptografi benar-benar dipanggil saat aplikasi berjalan.
+
+def konfigurasi():  # data konfigurasi sistem dan pustaka
+    """Konfigurasi sistem operasi, Python, dan seluruh pustaka yang dipakai."""
+    return lingkungan.konfigurasi()  # teruskan ke modul lingkungan
+
+
+def uji_pustaka(kombinasi=None):  # uji pemanggilan pustaka
+    """Membangkitkan kunci, menandatangani pesan uji, lalu memverifikasinya; untuk pembuktian."""
+    return lingkungan.uji_pustaka(kombinasi)  # teruskan ke modul lingkungan
 
 
 def _panjang_kunci(obj):  # menghitung panjang kunci

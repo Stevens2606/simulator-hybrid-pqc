@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block isi %}
+<div class="page-header">
+  <h1 class="judul-halaman">Configuration</h1>
+  <p class="page-subtitle">System configuration of the machine that runs this simulator, and proof that the cryptographic libraries are actually called while the application is running. Every value on this page is read from the running server process, not written into the page.</p>
+</div>
+
+<!-- ============================ 1. Sistem operasi dan Python ============================ -->
+<div class="card mb-4">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-cpu text-muted-custom"></i>
+    <span>System and Runtime</span>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-clean">
+      {% for label, nilai in cfg.sistem %}
+      <tr>
+        <th style="width:30%">{{ label }}</th>
+        <td class="mono">{{ nilai }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+
+<!-- ============================ 2. Daftar pustaka ============================ -->
+<div class="card mb-4">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-box-seam text-muted-custom"></i>
+    <span>Libraries in Use</span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-clean">
+        <thead class="table-head-surface">
+          <tr>
+            <th style="width:17%">Library</th>
+            <th style="width:11%">Version</th>
+            <th style="width:30%">Role in the simulator</th>
+            <th>Loaded from</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in cfg.pustaka %}
+          <tr>
+            <td class="fw-semibold">{{ p.nama }}</td>
+            <td class="num-tabular">{{ p.versi }}</td>
+            <td class="small">{{ p.peran }}</td>
+            <td class="mono">{{ p.lokasi }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card-footer small">
+    The version and path of each library are read from the module object that this server process imported. The path of the liboqs C library is read from the list of files mapped into the running process, so it shows the file that is really loaded right now.
+  </div>
+</div>
+
+<!-- ============================ 3. Keterangan liboqs ============================ -->
+<div class="card mb-4">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-hdd-stack text-muted-custom"></i>
+    <span>Post-Quantum Library (liboqs)</span>
+  </div>
+  <div class="card-body p-0">
+    <table class="table table-clean">
+      <tr><th style="width:30%">liboqs (C library) version</th><td class="num-tabular">{{ cfg.liboqs.versi_c }}</td></tr>
+      <tr><th>liboqs-python version</th><td class="num-tabular">{{ cfg.liboqs.versi_python }}</td></tr>
+      <tr><th>Shared object loaded</th><td class="mono">{{ cfg.liboqs.berkas }}</td></tr>
+      <tr><th>Signature mechanisms available</th><td class="num-tabular">{{ cfg.liboqs.jumlah_mekanisme }}</td></tr>
+      <tr>
+        <th>Mechanisms used by the 17 combinations</th>
+        <td class="mono small">{{ cfg.liboqs.mekanisme_dipakai | join(', ') }}</td>
+      </tr>
+    </table>
+  </div>
+</div>
+
+<!-- ============================ 4. Uji pemanggilan pustaka ============================ -->
+<div class="card mb-4" id="uji">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-play-circle text-muted-custom"></i>
+    <span>Library Call Test</span>
+  </div>
+  <div class="card-body">
+    <p class="small text-muted-custom mb-3">
+      This test generates one key pair, signs a fixed 32-byte test message, and then verifies it twice:
+      once against the original message, which must be <strong>VALID</strong>, and once against the same
+      message with one byte changed, which must be <strong>INVALID</strong>. The second check matters:
+      without it, a VALID result alone would not prove that the library really examines anything.
+      The test calls <span class="mono">core/hybrid.py</span>, the same module used by the Sign Image
+      and Status and Verification pages.
+    </p>
+
+    {% if pesan %}
+      <div class="notice-box notice-warn"><i class="bi bi-exclamation-triangle-fill mt-1"></i><div>{{ pesan }}</div></div>
+    {% endif %}
+
+    <form method="post" class="row g-2 align-items-end mb-1">
+      <div class="col-sm-7 col-lg-5">
+        <label for="kombinasi" class="form-label">Combination to test</label>
+        <select class="form-select" id="kombinasi" name="kombinasi">
+          {% for algoritma, daftar in kelompok %}
+          <optgroup label="{{ algoritma }}">
+            {% for kode, data in daftar %}
+            <option value="{{ kode }}" {{ 'selected' if dipilih == kode }}>{{ data.label }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-5 col-lg-3">
+        <button type="submit" class="btn btn-primary w-100"><i class="bi bi-lightning-charge me-1"></i> Run test</button>
+      </div>
+    </form>
+    <p class="small text-muted-custom mb-0">The SLH-DSA &ldquo;s&rdquo; variants take several hundred milliseconds to sign, so the page may take a moment.</p>
+
+    {% if uji %}
+    <hr class="my-4" style="border-color: var(--border-hairline);">
+
+    <!-- Kesimpulan uji -->
+    <div class="verify-box mb-4">
+      <div class="verify-box-head {{ 'is-valid' if uji.lulus else 'is-invalid' }}">
+        <div class="d-flex align-items-center gap-3">
+          <span class="verify-shield"><i class="bi {{ 'bi-shield-check' if uji.lulus else 'bi-shield-exclamation' }}"></i></span>
+          <div>
+            <div class="status-besar">{{ 'LIBRARIES CALLED SUCCESSFULLY' if uji.lulus else 'TEST FAILED' }}</div>
+            <div class="small">{{ uji.label }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="verify-reason-bar">
+        {% if uji.lulus %}
+          The correct message was accepted and the altered message was rejected, by both ECDSA (cryptography {{ uji.versi_cryptography }}) and the post-quantum algorithm (liboqs {{ uji.versi_liboqs }}).
+        {% else %}
+          The result does not match what is expected. Check the installation of the libraries before using the simulator.
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="row g-4">
+      <!-- Hasil kedua pemeriksaan -->
+      <div class="col-lg-6">
+        <h2 class="h6 fw-semibold mb-2">Verification results</h2>
+        <div class="table-responsive">
+          <table class="table table-clean">
+            <thead class="table-head-surface">
+              <tr>
+                <th>Message checked</th>
+                <th>ECDSA</th>
+                <th>Post-quantum</th>
+                <th>Expected</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="small">Original test message</td>
+                <td><span class="state-mark {{ 'is-ok' if uji.benar_ecdsa else 'is-fail' }}"><i class="bi {{ 'bi-check-circle-fill' if uji.benar_ecdsa else 'bi-x-circle-fill' }}"></i> {{ 'match' if uji.benar_ecdsa else 'no match' }}</span></td>
+                <td><span class="state-mark {{ 'is-ok' if uji.benar_pqc else 'is-fail' }}"><i class="bi {{ 'bi-check-circle-fill' if uji.benar_pqc else 'bi-x-circle-fill' }}"></i> {{ 'match' if uji.benar_pqc else 'no match' }}</span></td>
+                <td class="small">VALID</td>
+              </tr>
+              <tr>
+                <td class="small">One byte changed</td>
+                <td><span class="state-mark {{ 'is-ok' if not uji.salah_ecdsa else 'is-fail' }}"><i class="bi {{ 'bi-check-circle-fill' if not uji.salah_ecdsa else 'bi-x-circle-fill' }}"></i> {{ 'match' if uji.salah_ecdsa else 'no match' }}</span></td>
+                <td><span class="state-mark {{ 'is-ok' if not uji.salah_pqc else 'is-fail' }}"><i class="bi {{ 'bi-check-circle-fill' if not uji.salah_pqc else 'bi-x-circle-fill' }}"></i> {{ 'match' if uji.salah_pqc else 'no match' }}</span></td>
+                <td class="small">INVALID</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 class="h6 fw-semibold mb-2 mt-4">Sizes reported by the libraries</h2>
+        <table class="table table-clean">
+          <tr><th style="width:55%">Post-quantum public key</th><td class="num-tabular">{{ uji.ukuran_pk_pqc }} bytes</td></tr>
+          <tr><th>Post-quantum private key</th><td class="num-tabular">{{ uji.ukuran_sk_pqc }} bytes</td></tr>
+          <tr><th>Signature &sigma;<sub>1</sub> (ECDSA, DER)</th><td class="num-tabular">{{ uji.ukuran_sig_ecdsa }} bytes</td></tr>
+          <tr><th>Signature &sigma;<sub>2</sub> (post-quantum)</th><td class="num-tabular">{{ uji.ukuran_sig_pqc }} bytes</td></tr>
+        </table>
+      </div>
+
+      <!-- Waktu dan keterangan algoritma -->
+      <div class="col-lg-6">
+        <h2 class="h6 fw-semibold mb-2">Time measured in this test</h2>
+        <div class="table-responsive">
+          <table class="table table-clean">
+            <thead class="table-head-surface">
+              <tr><th>Step</th><th class="text-end">ECDSA</th><th class="text-end">Post-quantum</th><th class="text-end">Total</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="small">Key generation</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.keygen_ecdsa_ms) }}</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.keygen_pqc_ms) }}</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.keygen_ms) }}</td>
+              </tr>
+              <tr>
+                <td class="small">Signing</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.ttd_ecdsa_ms) }}</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.ttd_pqc_ms) }}</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.ttd_ms) }}</td>
+              </tr>
+              <tr>
+                <td class="small">Verification</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.verif_ecdsa_ms) }}</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.verif_pqc_ms) }}</td>
+                <td class="num-tabular text-end">{{ '%.3f'|format(uji.verif_ms) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small text-muted-custom">All values in milliseconds, from one run. They are a demonstration, not the research measurement, which uses 30 images and 10 repetitions.</p>
+
+        <h2 class="h6 fw-semibold mb-2 mt-4">What was called</h2>
+        <table class="table table-clean">
+          <tr><th style="width:42%">Mechanism name in liboqs</th><td class="mono">{{ uji.nama_pqc }}</td></tr>
+          <tr><th>Test message</th><td class="mono">{{ uji.pesan_uji }} ({{ uji.panjang_pesan }} bytes)</td></tr>
+          <tr><th>liboqs shared object</th><td class="mono">{{ uji.berkas_liboqs }}</td></tr>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}
