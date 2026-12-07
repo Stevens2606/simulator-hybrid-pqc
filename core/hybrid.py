@@ -3,8 +3,7 @@
 Ketiga fungsi utama menerima argumen opsional `waktu` (dict).
 - Kalau `waktu` diberikan, waktu operasi ECDSA dan pasca-kuantum dicatat
   TERPISAH ke dict itu (dalam milidetik). Ini dipakai oleh uji_kinerja.py.
-- Kalau `waktu` tidak diberikan, fungsi bekerja persis seperti versi lama,
-  sehingga app.py dan manipulasi.py tidak perlu diubah.
+- Kalau `waktu` tidak diberikan, tidak ada waktu yang dikembalikan.
 
 Waktu yang dicatat adalah waktu operasi kriptografi "murni":
 - ECDSA : hanya pemanggilan generate_private_key / sign / verify.
@@ -15,137 +14,122 @@ Kurva ECDSA dibaca dari kombinasi.py (kolom "ecdsa"). Kalau kolom itu tidak
 ada, dipakai P-256. Dengan kombinasi.py yang sekarang, semuanya tetap P-256.
 """
 
-import time
+import time  # modul waktu, dipakai untuk mengukur lama operasi
 
-import oqs
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
+import oqs  # liboqs-python, penyedia algoritma pasca-kuantum
+from cryptography.exceptions import InvalidSignature  # error yang muncul kalau tanda tangan ECDSA tidak cocok
+from cryptography.hazmat.primitives import hashes  # menyediakan fungsi hash, di sini SHA-256
+from cryptography.hazmat.primitives.asymmetric import ec  # ec = elliptic curve, untuk kunci dan tanda tangan ECDSA
+from cryptography.hazmat.primitives.asymmetric.utils import Prehashed  # penanda bahwa data yang masuk sudah di-hash
 
-from core.kombinasi import KOMBINASI
+from core.kombinasi import KOMBINASI  # daftar 17 kombinasi algoritma
 
-# Pesan M sudah berupa hasil SHA-256 (32 byte, dihitung di citra.hitung_pesan), jadi ECDSA
-# diberi tahu bahwa data yang masuk sudah di-hash dan tidak di-hash ulang.
-# CATATAN SIDANG: mengapa Prehashed?
-# Yang ditandatangani adalah pesan M yang SUDAH berupa SHA-256 (32 byte). Tanpa Prehashed, pustaka
-# cryptography akan menghash data sekali lagi sebelum menandatangani. Dengan Prehashed(SHA256), ECDSA
-# menandatangani 32 byte M apa adanya, sedangkan algoritma PQC menandatangani byte M yang sama.
-# Jadi kedua tanda tangan mengikat nilai yang identik (aturan dual-signature).
-ECDSA_ALGO = ec.ECDSA(Prehashed(hashes.SHA256()))
+# Yang ditandatangani adalah pesan M, yaitu hasil SHA-256 (32 byte) dari citra.hitung_pesan.
+# Prehashed memberi tahu ECDSA bahwa data sudah di-hash, sehingga tidak di-hash dua kali.
+ECDSA_ALGO = ec.ECDSA(Prehashed(hashes.SHA256()))  # aturan ECDSA: SHA-256 yang sudah dihitung sebelumnya
 
-# Pemetaan nama kurva ke kelas kurva di pustaka cryptography. Semua kombinasi memakai P-256 (keputusan
-# rancangan: ECDSA tetap sama sebagai lindung nilai masa peralihan, bukan penyeimbang kekuatan).
-# P-384 dan P-521 hanya disiapkan sebagai kemungkinan pengembangan; tidak dipakai di penelitian ini.
-KURVA_ECDSA = {"P-256": ec.SECP256R1, "P-384": ec.SECP384R1, "P-521": ec.SECP521R1}
-KURVA_BAKU = "P-256"
+# Semua kombinasi memakai P-256, sebagai lindung nilai masa peralihan.
+# P-384 dan P-521 hanya disiapkan untuk pengembangan; tidak dipakai di penelitian ini.
+KURVA_ECDSA = {"P-256": ec.SECP256R1, "P-384": ec.SECP384R1, "P-521": ec.SECP521R1}  # nama kurva -> kelas kurva
+KURVA_BAKU = "P-256"  # kurva default
 
 
-def _ms(t0):
+def _ms(t0):  # fungsi bantu, t0 = waktu mulai
     """Selisih waktu sejak t0, dalam milidetik."""
-    return (time.perf_counter() - t0) * 1000
+    return (time.perf_counter() - t0) * 1000  # waktu sekarang dikurangi t0, detik diubah ke milidetik
 
 
-def nama_kurva(kombinasi):
+def nama_kurva(kombinasi):  # mencari kurva ECDSA untuk satu kombinasi
     """Nama kurva ECDSA untuk kombinasi ini (default P-256)."""
-    return KOMBINASI[kombinasi].get("ecdsa", KURVA_BAKU)
+    return KOMBINASI[kombinasi].get("ecdsa", KURVA_BAKU)  # ambil kolom "ecdsa", kalau tidak ada pakai P-256
 
 
-# CATATAN SIDANG: kunci ECDSA dan kunci PQC dibangkitkan TERPISAH dan waktunya dicatat terpisah
-# (keygen_ecdsa_ms dan keygen_pqc_ms), sehingga Bab IV bisa membandingkan biaya komponen klasik
-# dan pasca-kuantum dari data yang sama.
-def bangkitkan_kunci(kombinasi, waktu=None):
-    nama_pqc = KOMBINASI[kombinasi]["pqc"]
-    kurva = KURVA_ECDSA[nama_kurva(kombinasi)]
+# -------- Pembangkitan kunci
+# Membuat dua pasang kunci (ECDSA dan PQC). Waktunya dicatat terpisah.
+def bangkitkan_kunci(kombinasi, waktu=None):  # membuat dua pasang kunci untuk satu kombinasi
+    nama_pqc = KOMBINASI[kombinasi]["pqc"]  # nama algoritma PQC versi liboqs
+    kurva = KURVA_ECDSA[nama_kurva(kombinasi)]  # kelas kurva ECDSA yang dipakai
 
-    t0 = time.perf_counter()
-    ecdsa_privat = ec.generate_private_key(kurva())
-    t_ecdsa = _ms(t0)
+    t0 = time.perf_counter()  # mulai hitung waktu
+    ecdsa_privat = ec.generate_private_key(kurva())  # buat kunci privat ECDSA
+    t_ecdsa = _ms(t0)  # lama pembuatan kunci ECDSA (ms)
 
-    # oqs.Signature adalah pembungkus objek di liboqs (pustaka C). Blok `with` menjamin memori objek itu
-    # dibebaskan saat blok selesai. Karena itu kunci privat diambil dulu lewat export_secret_key()
-    # sebelum blok berakhir, lalu disimpan sebagai bytes.
-    with oqs.Signature(nama_pqc) as pqc:
-        t0 = time.perf_counter()
-        pqc_publik = pqc.generate_keypair()
-        t_pqc = _ms(t0)
-        pqc_privat = pqc.export_secret_key()
+    # Blok `with` membebaskan objek liboqs setelah selesai,
+    # jadi kunci privat PQC diambil sebelum blok berakhir.
+    with oqs.Signature(nama_pqc) as pqc:  # siapkan objek algoritma PQC, otomatis dibersihkan setelah blok
+        t0 = time.perf_counter()  # mulai hitung waktu
+        pqc_publik = pqc.generate_keypair()  # buat pasangan kunci PQC, yang dikembalikan kunci publiknya
+        t_pqc = _ms(t0)  # lama pembuatan kunci PQC (ms)
+        pqc_privat = pqc.export_secret_key()  # ambil kunci privat PQC sebelum objek ditutup
 
-    if waktu is not None:
-        waktu["keygen_ecdsa_ms"] = t_ecdsa
-        waktu["keygen_pqc_ms"] = t_pqc
+    if waktu is not None:  # hanya kalau pemanggil minta waktu dicatat
+        waktu["keygen_ecdsa_ms"] = t_ecdsa  # simpan waktu ECDSA
+        waktu["keygen_pqc_ms"] = t_pqc  # simpan waktu PQC
 
-    return {
-        "kombinasi": kombinasi,
-        # Kunci privat hanya hidup di memori server (dict sesi di app.py) dan tidak pernah dikirim ke browser.
-        "ecdsa_privat": ecdsa_privat,
-        "ecdsa_publik": ecdsa_privat.public_key(),
-        "pqc_privat": pqc_privat,
-        "pqc_publik": pqc_publik,
-    }
+    return {  # kembalikan semua kunci dalam satu dictionary
+        "kombinasi": kombinasi,  # nama kombinasi pemilik kunci ini
+        # Kunci privat hanya disimpan di memori server, tidak dikirim ke browser.
+        "ecdsa_privat": ecdsa_privat,  # kunci privat ECDSA, untuk menandatangani
+        "ecdsa_publik": ecdsa_privat.public_key(),  # kunci publik ECDSA, diturunkan dari kunci privat
+        "pqc_privat": pqc_privat,  # kunci privat PQC, untuk menandatangani
+        "pqc_publik": pqc_publik,  # kunci publik PQC, untuk verifikasi
+    }  # akhir dictionary
 
 
-# CATATAN SIDANG: pihak penerima hanya boleh memegang kunci PUBLIK. Fungsi ini membuang kedua kunci privat,
-# dan hasilnya dipakai oleh verifikasi (proses.verifikasi_citra).
-def kunci_publik_dari(kunci):
-    return {
-        "kombinasi": kunci["kombinasi"],
-        "ecdsa_publik": kunci["ecdsa_publik"],
-        "pqc_publik": kunci["pqc_publik"],
-    }
+# Pihak penerima hanya memegang kunci publik, jadi kunci privat tidak disertakan.
+def kunci_publik_dari(kunci):  # membuat salinan kunci tanpa kunci privat
+    return {  # dictionary baru untuk pihak penerima
+        "kombinasi": kunci["kombinasi"],  # nama kombinasi tetap dibawa
+        "ecdsa_publik": kunci["ecdsa_publik"],  # kunci publik ECDSA
+        "pqc_publik": kunci["pqc_publik"],  # kunci publik PQC
+    }  # akhir dictionary
 
 
-def tandatangani(hash_citra, kunci, waktu=None):
+# -------- Penandatanganan
+def tandatangani(hash_citra, kunci, waktu=None):  # membuat dua tanda tangan
     """Pesan M yang SAMA (32 byte, dari citra.hitung_pesan) ditandatangani terpisah oleh ECDSA dan PQC."""
-    t0 = time.perf_counter()
-    # CATATAN SIDANG: sigma1 (ECDSA). Parameter `hash_citra` sebenarnya berisi pesan M (hasil citra.hitung_pesan),
-    # BUKAN hash berkas H mentah. Nama parameternya dipertahankan dari versi awal kode.
-    # Hasilnya berformat DER; panjangnya sedikit bervariasi antartanda tangan.
-    sig_ecdsa = kunci["ecdsa_privat"].sign(hash_citra, ECDSA_ALGO)
-    t_ecdsa = _ms(t0)
+    t0 = time.perf_counter()  # mulai hitung waktu
+    # sigma1 (ECDSA, format DER). Catatan: variabel `hash_citra` berisi pesan M, bukan hash berkas H.
+    sig_ecdsa = kunci["ecdsa_privat"].sign(hash_citra, ECDSA_ALGO)  # tanda tangani M dengan kunci privat ECDSA (sigma1)
+    t_ecdsa = _ms(t0)  # lama tanda tangan ECDSA (ms)
 
-    nama_pqc = KOMBINASI[kunci["kombinasi"]]["pqc"]
-    with oqs.Signature(nama_pqc, secret_key=kunci["pqc_privat"]) as pqc:
-        t0 = time.perf_counter()
-        # CATATAN SIDANG: sigma2 (pasca-kuantum) menandatangani M yang SAMA, secara independen dari sigma1.
-        # Kedua tanda tangan tidak saling bergantung (bukan berantai); keduanya nanti diperiksa terpisah.
-        sig_pqc = pqc.sign(hash_citra)
-        t_pqc = _ms(t0)
+    nama_pqc = KOMBINASI[kunci["kombinasi"]]["pqc"]  # nama algoritma PQC dari kombinasi kunci
+    with oqs.Signature(nama_pqc, secret_key=kunci["pqc_privat"]) as pqc:  # siapkan objek PQC dan muat kunci privatnya
+        t0 = time.perf_counter()  # mulai hitung waktu, setelah kunci dimuat
+        # sigma2 (PQC) atas M yang sama. Kedua tanda tangan tidak saling bergantung.
+        sig_pqc = pqc.sign(hash_citra)  # tanda tangani M yang sama dengan PQC (sigma2)
+        t_pqc = _ms(t0)  # lama tanda tangan PQC (ms)
 
-    if waktu is not None:
-        waktu["ttd_ecdsa_ms"] = t_ecdsa
-        waktu["ttd_pqc_ms"] = t_pqc
+    if waktu is not None:  # hanya kalau waktu diminta
+        waktu["ttd_ecdsa_ms"] = t_ecdsa  # simpan waktu ECDSA
+        waktu["ttd_pqc_ms"] = t_pqc  # simpan waktu PQC
 
-    return sig_ecdsa, sig_pqc
+    return sig_ecdsa, sig_pqc  # kembalikan sigma1 dan sigma2
 
 
-def verifikasi(hash_citra, sig_ecdsa, sig_pqc, kunci_publik, waktu=None):
+# -------- Verifikasi
+def verifikasi(hash_citra, sig_ecdsa, sig_pqc, kunci_publik, waktu=None):  # memeriksa kedua tanda tangan dengan kunci publik
     # Cek ECDSA
-    t0 = time.perf_counter()
-    try:
-        # cryptography melempar InvalidSignature bila tanda tangan tidak cocok. Pengecualian itu ditangkap
-        # dan diubah menjadi False supaya hasilnya bisa digabung dengan hasil PQC lewat aturan AND.
-        kunci_publik["ecdsa_publik"].verify(sig_ecdsa, hash_citra, ECDSA_ALGO)
-        ecdsa_ok = True
-    except InvalidSignature:
-        ecdsa_ok = False
-    t_ecdsa = _ms(t0)
+    t0 = time.perf_counter()  # mulai hitung waktu
+    try:  # coba verifikasi, bisa menimbulkan error
+        # Bila tidak cocok, pustaka melempar InvalidSignature; diubah menjadi False.
+        kunci_publik["ecdsa_publik"].verify(sig_ecdsa, hash_citra, ECDSA_ALGO)  # cek sigma1 terhadap M
+        ecdsa_ok = True  # tidak ada error berarti cocok
+    except InvalidSignature:  # error ini berarti tidak cocok
+        ecdsa_ok = False  # tandai ECDSA gagal
+    t_ecdsa = _ms(t0)  # lama verifikasi ECDSA (ms)
 
     # Cek PQC (tetap dicek walaupun ECDSA gagal, supaya alasan TIDAK VALID lengkap)
-    nama_pqc = KOMBINASI[kunci_publik["kombinasi"]]["pqc"]
-    with oqs.Signature(nama_pqc) as pqc:
-        t0 = time.perf_counter()
-        # liboqs-python mengembalikan nilai boolean untuk verify; langsung dipakai sebagai pqc_ok.
-        pqc_ok = pqc.verify(hash_citra, sig_pqc, kunci_publik["pqc_publik"])
-        t_pqc = _ms(t0)
+    nama_pqc = KOMBINASI[kunci_publik["kombinasi"]]["pqc"]  # nama algoritma PQC yang dipakai
+    with oqs.Signature(nama_pqc) as pqc:  # siapkan objek PQC, tidak butuh kunci privat
+        t0 = time.perf_counter()  # mulai hitung waktu
+        pqc_ok = pqc.verify(hash_citra, sig_pqc, kunci_publik["pqc_publik"])  # cek sigma2 terhadap M, hasilnya True atau False
+        t_pqc = _ms(t0)  # lama verifikasi PQC (ms)
 
-    if waktu is not None:
-        waktu["verifikasi_ecdsa_ms"] = t_ecdsa
-        waktu["verifikasi_pqc_ms"] = t_pqc
+    if waktu is not None:  # hanya kalau waktu diminta
+        waktu["verifikasi_ecdsa_ms"] = t_ecdsa  # simpan waktu ECDSA
+        waktu["verifikasi_pqc_ms"] = t_pqc  # simpan waktu PQC
 
-    # Aturan AND: VALID hanya jika kedua tanda tangan cocok
-    # CATATAN SIDANG: inilah aturan AND. `valid` bernilai True hanya bila ecdsa_ok DAN pqc_ok sama-sama True.
-    # Akibatnya, kalau salah satu algoritma suatu hari patah (mis. ECDSA oleh komputer kuantum),
-    # pemalsu tetap harus memalsukan algoritma satunya. Peragaannya ada di
-    # manipulasi.serangan_kunci_ecdsa_bocor().
-    return {"ecdsa": ecdsa_ok, "pqc": pqc_ok, "valid": ecdsa_ok and pqc_ok}
+    # Aturan AND: VALID hanya jika kedua tanda tangan cocok.
+    # Pemalsu harus bisa memalsukan KEDUA algoritma sekaligus.
+    return {"ecdsa": ecdsa_ok, "pqc": pqc_ok, "valid": ecdsa_ok and pqc_ok}  # hasil tiap algoritma, valid hanya kalau keduanya True
