@@ -26,7 +26,9 @@ status "VALID" / "TIDAK VALID".
 
 Data sesi (kunci, citra bertanda tangan, hasil pengukuran) disimpan di memori server.
 Cookie pada browser hanya berisi kode pengenal sesi, sehingga kunci privat tidak pernah
-dikirim ke browser.
+dikirim ke browser. Kunci PUBLIK juga dicatat ke berkas data/kunci_publik.json (lihat
+core/kunci_tersimpan.py), sehingga citra yang ditandatangani tetap dapat diverifikasi
+setelah app.py dihentikan lalu dijalankan lagi. Kunci privat tidak pernah ditulis ke disk.
 
 Cara menjalankan (di WSL, venv-wsl aktif, dari folder simulator-hybrid-pqc):
     python app.py
@@ -54,13 +56,16 @@ KODE_K = {kode: f"K{i}" for i, kode in enumerate(KOMBINASI, 1)}   # urutan sama 
 
 app = Flask(__name__)  # membuat aplikasi web
 # Kunci penanda cookie dibuat acak setiap server dinyalakan. Setelah restart, sesi lama tidak berlaku
-# dan pasangan kunci di memori hilang, sehingga citra yang ditandatangani sebelumnya tidak bisa
-# diverifikasi lagi. Distribusi dan penyimpanan kunci publik di luar lingkup penelitian.
+# dan pasangan kunci di memori (termasuk kunci privat) hilang. Kunci PUBLIK tetap tersimpan di
+# data/kunci_publik.json, sehingga citra yang ditandatangani sebelumnya tetap dapat diverifikasi
+# di External File Verification dan Batch Verification. Distribusi kunci publik ke pihak di luar
+# simulator (sertifikat digital) tetap di luar lingkup penelitian.
 app.secret_key = secrets.token_hex(16)
 app.config["MAX_CONTENT_LENGTH"] = 30 * 1024 * 1024   # batas unggah 30 MB
 app.jinja_env.globals["zip"] = zip                    # dipakai template untuk menandai karakter hash yang berbeda
 
 # Penyimpanan sesi ada di MEMORI proses Python (tanpa basis data): hilang saat server berhenti.
+# Yang dibuat permanen hanya kunci publik (berkas JSON, lihat proses.simpan_kunci_publik).
 # Cukup untuk simulator demonstrasi; bukan rancangan untuk produksi.
 _SESI = {}                     # {kode_sesi: data sesi}, hanya di memori server
 _BATCH = {}                    # {kode_sesi: status uji banyak citra}, dijalankan di thread terpisah
@@ -86,7 +91,7 @@ ALASAN_EN = {  # alasan Indonesia -> Inggris
     "Ditemukan lebih dari satu paket tanda tangan.":
         "Signature cannot be checked: more than one signature package was found.",
     "Kunci publik untuk kombinasi ini tidak tersedia.":
-        "Signature cannot be checked: public key is not available in this session.",
+        "Signature cannot be checked: no public key for this combination is stored in the simulator.",
     "Citra asli dan tidak berubah sejak ditandatangani.": "Image has not changed since it was signed.",
     "Kedua tanda tangan tidak cocok: citra telah berubah atau tanda tangan tidak sah.":
         "Both signatures do not match.",
@@ -336,17 +341,29 @@ def sesi():  # data sesi pengguna
 
 # Pembangkitan kunci dilakukan sekali per kombinasi per sesi (saat kombinasi itu pertama dipakai),
 # lalu dipakai ulang untuk semua citra di sesi itu. Waktunya disimpan di s["keygen_ms"].
+# Kunci publiknya langsung dicatat ke berkas JSON agar tetap ada setelah app.py dijalankan ulang.
 def kunci_untuk(s, kombinasi):  # ambil atau buat kunci
-    """Kunci dibangkitkan satu kali per kombinasi per sesi."""
+    """Kunci dibangkitkan satu kali per kombinasi per sesi; kunci publiknya disimpan ke JSON."""
     if kombinasi not in s["kunci"]:  # belum ada?
         kunci, ms = proses.ukur_keygen(kombinasi)  # bangkitkan dan ukur
-        s["kunci"][kombinasi] = kunci  # simpan kunci
+        s["kunci"][kombinasi] = kunci  # simpan kunci (privat + publik) di memori sesi
         s["keygen_ms"][kombinasi] = ms  # simpan waktunya
+        proses.simpan_kunci_publik(kunci, "sign")  # catat kunci PUBLIK ke berkas JSON
     return s["kunci"][kombinasi]  # kembalikan kunci
 
 
 def kunci_publik_sesi(s):  # kunci publik milik sesi
     return proses.kunci_publik(s["kunci"])  # tanpa kunci privat
+
+
+def sumber_kunci_penerima(s, *tambahan):  # semua kunci publik yang dipegang sisi penerima
+    """Daftar sumber kunci publik untuk verifikasi berkas dari luar simulator.
+
+    Urutan: sumber tambahan (mis. kunci Batch Test), kunci sesi aktif, lalu semua kunci publik di
+    berkas JSON (termasuk dari sesi sebelum app.py dijalankan ulang). Citra VALID bila kedua tanda
+    tangannya cocok dengan SALAH SATU pasangan kunci (aturan AND tetap per pasangan kunci).
+    """
+    return [*tambahan, kunci_publik_sesi(s), *proses.kunci_publik_tersimpan()]  # gabungkan semua sumber
 
 
 def status_dari(hasil):  # ambil status dari hasil
@@ -626,13 +643,14 @@ def eksternal():  # fungsinya
             if img is not None:  # berhasil?
                 paket_info = proses.info_paket(img)      # None bila paket tidak ada atau rusak
                 ada_paket = proses.ada_paket(img)        # membedakan "tidak ada" dan "rusak"
-                # Verifikasi hanya memakai kunci publik milik sesi ini.
-                hasil = ringkas_verifikasi(proses.verifikasi_citra(img, kunci_publik_sesi(s)))  # verifikasi
+                # Verifikasi memakai kunci publik sesi ini DAN kunci publik tersimpan di JSON,
+                # sehingga citra dari sesi sebelumnya (sebelum app.py dijalankan ulang) tetap bisa VALID.
+                hasil = ringkas_verifikasi(proses.verifikasi_dengan_beberapa_kunci(img, sumber_kunci_penerima(s)))  # verifikasi
                 hasil["nama"] = berkas.filename  # nama berkas
                 hasil["hash_uji"] = proses.hash_hex(img)  # hash hitung ulang
                 s["uji"] = data  # simpan untuk pratinjau
     return render_template("eksternal.html", hasil=hasil, pesan=pesan, paket=paket_info, ada_paket=ada_paket,  # tampilkan halaman
-                           ada_kunci=bool(s["kunci"]), waktu=time.time())
+                           ada_kunci=bool(s["kunci"]) or proses.ada_kunci_publik_tersimpan(), waktu=time.time())
 
 
 # ---------------------------------------------------------------- F-04 Performance Comparison
@@ -712,6 +730,14 @@ def _jalankan_batch(job, daftar_citra, daftar_kombinasi):  # pekerjaan di latar 
         job["status"] = "dibatalkan" if job["batal"] else "selesai"  # tandai selesai atau dibatalkan
     except Exception as e:                       # galat ditampilkan, server tetap berjalan
         job["status"], job["galat"] = "gagal", f"{type(e).__name__}: {e}"  # catat galatnya
+    # Kunci publik Batch Test juga dicatat ke JSON, agar ZIP citra bertanda tangan tetap dapat
+    # diverifikasi setelah app.py dijalankan ulang. Dijalankan juga bila batch dibatalkan atau gagal,
+    # karena citra yang sudah ditandatangani mungkin telah diunduh.
+    for kunci_pub in job["simpan"]["kunci_publik"].values():  # untuk tiap kunci publik batch
+        try:  # penyimpanan kunci tidak boleh menggagalkan batch
+            proses.simpan_kunci_publik(kunci_pub, "batch")  # catat ke JSON
+        except Exception as e:  # mis. folder tidak bisa ditulis
+            job["galat"] = (job["galat"] or "") + f" (public key not saved: {type(e).__name__})"  # beri tahu
     job["durasi_s"] = time.time() - job["mulai"]  # lama proses
 
 
@@ -810,12 +836,12 @@ def batch_verifikasi():  # fungsinya
     daftar_citra, dilewati = proses.baca_berkas_batch(berkas)  # kumpulkan citra
     if not daftar_citra:  # tidak ada?
         return _tampilkan_kinerja(pesan_verif="No JPEG image could be read from the uploaded files.")  # pesan
-    # Kunci publik: dari Batch Test terakhir dan dari halaman Sign Image (sesi).
-    # Satu kombinasi bisa punya dua pasangan kunci (mis. K1 dipakai di kedua halaman). Keduanya
-    # dicoba, batch lebih dulu karena ZIP biasanya berasal dari batch; kunci tidak lagi saling timpa.
+    # Kunci publik: dari Batch Test terakhir, dari halaman Sign Image (sesi), dan dari berkas JSON
+    # (kunci sesi-sesi sebelumnya). Satu kombinasi bisa punya beberapa pasangan kunci; semuanya
+    # dicoba, batch lebih dulu karena ZIP biasanya berasal dari batch.
     job = _BATCH.get(session.get("kode"))  # pekerjaan batch terakhir
     kunci_batch = dict(job["simpan"]["kunci_publik"]) if job else {}  # kunci publik batch
-    daftar_kunci = [kunci_batch, kunci_publik_sesi(s)]  # dua sumber kunci
+    daftar_kunci = sumber_kunci_penerima(s, kunci_batch)  # batch + sesi + JSON
     baris = []  # wadah hasil
     for nama, hasil in proses.verifikasi_batch(daftar_citra, daftar_kunci):  # verifikasi tiap citra
         r = ringkas_verifikasi(hasil)  # rapikan hasil
