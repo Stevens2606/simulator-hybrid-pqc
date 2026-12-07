@@ -227,20 +227,6 @@ def kunci_publik(kunci_per_kombinasi):  # ambil kunci publik saja
     return {k: hybrid.kunci_publik_dari(v) for k, v in kunci_per_kombinasi.items()}  # untuk setiap kombinasi
 
 
-<<<<<<< HEAD
-# ---------------------------------------------------------------- konfigurasi dan uji pustaka
-# Dipakai halaman Configuration (F-07) untuk menampilkan konfigurasi sistem dan membuktikan
-# bahwa pustaka kriptografi benar-benar dipanggil saat aplikasi berjalan.
-
-def konfigurasi():  # data konfigurasi sistem dan pustaka
-    """Konfigurasi sistem operasi, Python, dan seluruh pustaka yang dipakai."""
-    return lingkungan.konfigurasi()  # teruskan ke modul lingkungan
-
-
-def uji_pustaka(kombinasi=None):  # uji pemanggilan pustaka
-    """Membangkitkan kunci, menandatangani pesan uji, lalu memverifikasinya; untuk pembuktian."""
-    return lingkungan.uji_pustaka(kombinasi)  # teruskan ke modul lingkungan
-=======
 # Kunci publik yang disimpan ke berkas JSON (core/kunci_tersimpan.py), agar citra tetap dapat
 # diverifikasi setelah app.py dijalankan ulang. Hanya dipakai simulator; modul diimpor di dalam
 # fungsi supaya skrip pengujian (uji_fungsional.py, uji_kinerja.py) tidak menyentuhnya sama sekali.
@@ -260,7 +246,20 @@ def ada_kunci_publik_tersimpan():  # cek isi JSON
     """True bila berkas JSON memuat sedikitnya satu kunci publik."""
     from core import kunci_tersimpan  # impor di sini
     return kunci_tersimpan.ada()  # ada atau tidak
->>>>>>> origin/main
+
+
+# ---------------------------------------------------------------- konfigurasi dan uji pustaka
+# Dipakai halaman Configuration (F-07) untuk menampilkan konfigurasi sistem dan membuktikan
+# bahwa pustaka kriptografi benar-benar dipanggil saat aplikasi berjalan.
+
+def konfigurasi():  # data konfigurasi sistem dan pustaka
+    """Konfigurasi sistem operasi, Python, dan seluruh pustaka yang dipakai."""
+    return lingkungan.konfigurasi()  # teruskan ke modul lingkungan
+
+
+def uji_pustaka(kombinasi=None):  # uji pemanggilan pustaka
+    """Membangkitkan kunci, menandatangani pesan uji, lalu memverifikasinya; untuk pembuktian."""
+    return lingkungan.uji_pustaka(kombinasi)  # teruskan ke modul lingkungan
 
 
 def _panjang_kunci(obj):  # menghitung panjang kunci
