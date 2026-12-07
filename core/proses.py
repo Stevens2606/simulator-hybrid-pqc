@@ -226,6 +226,27 @@ def kunci_publik(kunci_per_kombinasi):  # ambil kunci publik saja
     return {k: hybrid.kunci_publik_dari(v) for k, v in kunci_per_kombinasi.items()}  # untuk setiap kombinasi
 
 
+# Kunci publik yang disimpan ke berkas JSON (core/kunci_tersimpan.py), agar citra tetap dapat
+# diverifikasi setelah app.py dijalankan ulang. Hanya dipakai simulator; modul diimpor di dalam
+# fungsi supaya skrip pengujian (uji_fungsional.py, uji_kinerja.py) tidak menyentuhnya sama sekali.
+def simpan_kunci_publik(kunci, sumber="sign"):  # catat kunci publik ke JSON
+    """Menyimpan kunci PUBLIK dari pasangan kunci ke berkas JSON. Kunci privat tidak ikut ditulis."""
+    from core import kunci_tersimpan  # impor di sini, hanya saat simulator memakainya
+    return kunci_tersimpan.simpan(kunci, sumber)  # kembalikan id kunci
+
+
+def kunci_publik_tersimpan():  # semua kunci publik dari JSON
+    """Daftar sumber kunci [{kombinasi: kunci_publik}, ...] dari berkas JSON, terbaru lebih dulu."""
+    from core import kunci_tersimpan  # impor di sini
+    return kunci_tersimpan.muat_semua()  # muat semua kunci
+
+
+def ada_kunci_publik_tersimpan():  # cek isi JSON
+    """True bila berkas JSON memuat sedikitnya satu kunci publik."""
+    from core import kunci_tersimpan  # impor di sini
+    return kunci_tersimpan.ada()  # ada atau tidak
+
+
 def _panjang_kunci(obj):  # menghitung panjang kunci
     """Panjang kunci dalam byte: bytes apa adanya, kunci ECDSA privat 32 byte, publik 65 byte."""
     if obj is None:  # tidak ada kunci?
@@ -772,17 +793,28 @@ def verifikasi_dengan_beberapa_kunci(img, daftar_sumber_kunci):  # verifikasi de
     dan dari Batch Test). Keduanya kunci milik penandatangan yang sama, jadi citra dinyatakan
     VALID bila cocok dengan salah satunya (seperti gantungan kunci / keyring).
     Aturan AND tidak berubah: untuk setiap pasangan kunci, ECDSA DAN PQC harus cocok.
-    Bila tidak ada yang VALID, dikembalikan hasil dari sumber pertama yang punya kunci untuk
-    kombinasi tersebut, supaya alasan TIDAK VALID tetap sesuai.
+    Bila tidak ada yang VALID, dikembalikan hasil gagal yang paling mungkin berasal dari kunci
+    penandatangan yang BENAR, supaya alasan TIDAK VALID tetap sesuai Tabel 3.13:
+      peringkat 2: sedikitnya satu tanda tangan cocok. Kunci yang salah hampir pasti membuat
+                   kedua tanda tangan gagal, jadi hasil yang sebagian cocok (termasuk kondisi 6:
+                   keduanya cocok tetapi hash di paket diubah) berasal dari kunci yang benar.
+      peringkat 1: kunci untuk kombinasi itu ada, tetapi kedua tanda tangan gagal.
+      peringkat 0: kunci untuk kombinasi itu tidak tersedia.
+    Bila peringkatnya sama, yang dipilih hasil dari sumber yang lebih dulu.
     """
     tanpa_kunci = "Kunci publik untuk kombinasi ini tidak tersedia."  # pesan saat kunci tidak ada
+
+    def peringkat(h):  # seberapa mungkin hasil gagal ini berasal dari kunci yang benar
+        if h.get("ecdsa_cocok") or h.get("pqc_cocok"):  # sedikitnya satu tanda tangan cocok?
+            return 2  # hampir pasti kunci yang benar
+        return 0 if h["alasan"] == tanpa_kunci else 1  # kunci tidak ada, atau ada tetapi keduanya gagal
+
     cadangan = None  # hasil gagal yang disimpan
     for sumber in daftar_sumber_kunci:  # coba tiap sumber kunci
         h = verifikasi_citra(img, sumber)  # verifikasi
         if h["status"] == "VALID":  # valid?
             return h  # langsung kembalikan
-        # simpan hasil gagal pertama; utamakan hasil yang kuncinya memang ada
-        if cadangan is None or (cadangan["alasan"] == tanpa_kunci and h["alasan"] != tanpa_kunci):  # pilih hasil gagal paling informatif
+        if cadangan is None or peringkat(h) > peringkat(cadangan):  # pilih hasil gagal paling informatif
             cadangan = h  # simpan
     return cadangan if cadangan is not None else verifikasi_citra(img, {})  # kembalikan hasil gagal
 

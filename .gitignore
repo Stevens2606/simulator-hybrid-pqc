@@ -14,3 +14,6 @@ hasil_uji_coba/
 hasil_jumlah_sampel/
 hasil_*.csv
 *.xlsx
+# Kunci publik yang dicatat simulator (berbeda di tiap laptop, tidak diunggah)
+data/kunci_publik.json
+data/kunci_publik.json.tmp

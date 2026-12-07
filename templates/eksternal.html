@@ -9,7 +9,7 @@
   <div class="notice-box notice-warn"><i class="bi bi-exclamation-triangle-fill mt-1"></i><div>{{ pesan }}</div></div>
 {% endif %}
 {% if not ada_kunci %}
-  <div class="notice-box notice-info"><i class="bi bi-info-circle-fill mt-1"></i><div>There are no keys in this session yet. An image can only be VALID if it was signed in the same session.</div></div>
+  <div class="notice-box notice-info"><i class="bi bi-info-circle-fill mt-1"></i><div>No public keys are stored in the simulator yet. Sign an image first on the Sign Image page. Public keys are kept after the simulator restarts, so images signed earlier can still be verified.</div></div>
 {% endif %}
 
 <div class="row g-4">
@@ -70,7 +70,7 @@
         {% endif %}
         <div class="notice-box notice-muted small mt-3 mb-0">
           <i class="bi bi-info-circle mt-1"></i>
-          <div><b>Other possible results:</b> signature not found, incomplete package, or the public key for that combination is not available in this session.</div>
+          <div><b>Other possible results:</b> signature not found, incomplete package, or no public key for that combination is stored in the simulator. The image is checked against the public keys of this session and the public keys stored from earlier sessions.</div>
         </div>
       </div>
     </div>

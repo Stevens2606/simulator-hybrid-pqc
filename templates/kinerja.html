@@ -131,7 +131,7 @@
 <div class="card mb-4" id="verif-batch">
   <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-shield-check text-muted-custom"></i> Batch Verification (multiple signed images at once)</div>
   <div class="card-body">
-    <p class="small text-muted-custom mb-3">Upload a ZIP file or several signed JPEG images (up to {{ maks_batch }}), for example the ZIP downloaded from the Batch Test above, with or without changing some images. Every image is verified with the same AND rule as the Status and Verification page: VALID only if both signatures match the recomputed hash. Images can only be VALID if they were signed in this session.</p>
+    <p class="small text-muted-custom mb-3">Upload a ZIP file or several signed JPEG images (up to {{ maks_batch }}), for example the ZIP downloaded from the Batch Test above, with or without changing some images. Every image is verified with the same AND rule as the Status and Verification page: VALID only if both signatures match the recomputed hash. Images are checked against the public keys of this session and those stored from earlier sessions, so images signed before the simulator restarted can still be VALID.</p>
 
     {% if pesan_verif %}
     <div class="notice-box notice-warn mb-3"><i class="bi bi-exclamation-triangle-fill mt-1"></i><div>{{ pesan_verif }}</div></div>
