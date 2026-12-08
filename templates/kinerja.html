@@ -8,10 +8,18 @@
 <div class="card mb-4" id="batch">
   <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-collection text-muted-custom"></i> Batch Test (multiple images at once)</div>
   <div class="card-body">
-    <p class="small text-muted-custom mb-3">Upload a ZIP file or several JPEG images (up to {{ maks_batch }}). Every image is signed and verified once with each selected combination, without entering the images one by one. These values are a demonstration; the research data is collected with the test script.</p>
+    <p class="small text-muted-custom mb-3">Upload unsigned JPEGs or a ZIP containing them (up to {{ maks_batch }} images). Batch Test signs and verifies each image once per selected combination. For signed JPEGs, use Batch Verification. Research data is collected with the test script.</p>
 
     {% if pesan_batch %}
     <div class="notice-box notice-warn mb-3"><i class="bi bi-exclamation-triangle-fill mt-1"></i><div>{{ pesan_batch }}</div></div>
+    {% endif %}
+    {% if unggahan_batch_dilewati %}
+    <details class="small mb-3">
+      <summary>Skipped files ({{ unggahan_batch_dilewati|length }})</summary>
+      <ul class="mb-0">
+        {% for nama, alasan in unggahan_batch_dilewati %}<li>{{ nama }}: {{ alasan }}</li>{% endfor %}
+      </ul>
+    </details>
     {% endif %}
 
     {% if batch and batch.status == 'berjalan' %}
@@ -76,7 +84,10 @@
         {{ batch.baris|length }} of {{ batch.total }} runs ({{ batch.n_citra }} images × {{ batch.n_kombinasi }} combinations)
         in {{ '%.1f'|format(batch.durasi_s) }} s.
       </div>
-      {% if batch.baris %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('batch_unduh') }}"><i class="bi bi-download me-1"></i> Download details (CSV)</a>{% endif %}
+      <div class="d-flex flex-wrap gap-2">
+        {% if jumlah_berkas_batch %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('batch_unduh_semua_citra') }}"><i class="bi bi-file-earmark-zip me-1"></i> Download All Combinations (ZIP)</a>{% endif %}
+        {% if batch.baris %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for('batch_unduh') }}"><i class="bi bi-download me-1"></i> Download details (CSV)</a>{% endif %}
+      </div>
     </div>
     {% if ringkasan_batch %}
     <div class="table-responsive">
@@ -104,8 +115,8 @@
             <td class="text-end num-tabular">{{ '%.3f'|format(r.keygen) }}</td>
             <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(r.ttd) }}</td>
             <td class="text-end num-tabular">{{ '%.3f'|format(r.total) }}</td>
-            <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(r.verif) }}</td>
-            <td class="text-end num-tabular">{{ '%.3f'|format(r.verif_total) }}</td>
+            <td class="text-end num-tabular fw-semibold">{{ '%.3f'|format(r.verif) if r.verif is not none else '—' }}</td>
+            <td class="text-end num-tabular">{{ '%.3f'|format(r.verif_total) if r.verif_total is not none else '—' }}</td>
             <td class="text-end num-tabular">{{ r.sig_pqc }}</td>
             <td class="text-end num-tabular">{{ '%.2f'|format(r.persen) }}</td>
             <td class="text-end pe-3 text-nowrap">
@@ -131,25 +142,61 @@
 <div class="card mb-4" id="verif-batch">
   <div class="card-header d-flex align-items-center gap-2"><i class="bi bi-shield-check text-muted-custom"></i> Batch Verification (multiple signed images at once)</div>
   <div class="card-body">
-    <p class="small text-muted-custom mb-3">Upload a ZIP file or several signed JPEG images (up to {{ maks_batch }}), for example the ZIP downloaded from the Batch Test above, with or without changing some images. Every image is verified with the same AND rule as the Status and Verification page: VALID only if both signatures match the recomputed hash. Images are checked against the public keys of this session and those stored from earlier sessions, so images signed before the simulator restarted can still be VALID.</p>
+    <p class="small text-muted-custom mb-3">Upload a ZIP or signed JPEGs (up to {{ maks_batch_verif }} entries and 30 MB of JPEG data). A result is VALID if both signatures match and the stored hash matches the recomputed hash. The simulator checks public keys from this session and earlier sessions.</p>
 
     {% if pesan_verif %}
     <div class="notice-box notice-warn mb-3"><i class="bi bi-exclamation-triangle-fill mt-1"></i><div>{{ pesan_verif }}</div></div>
     {% endif %}
 
-    <form method="post" action="{{ url_for('batch_verifikasi') }}" enctype="multipart/form-data" class="d-flex flex-wrap gap-2 align-items-end">
-      <div class="flex-grow-1">
-        <label class="form-label fw-medium" for="berkas_verif">Signed images (ZIP or JPEG files)</label>
-        <input class="form-control" type="file" id="berkas_verif" name="berkas_verif" accept=".zip,.jpg,.jpeg" multiple required>
+    <form id="batch-verification-form" method="post" action="{{ url_for('batch_verifikasi') }}" enctype="multipart/form-data">
+      {% if jumlah_berkas_batch %}
+      <fieldset class="mb-3">
+        <legend class="form-label fw-medium fs-6 mb-2">Image source</legend>
+        <div class="form-check">
+          <input class="form-check-input" type="radio" name="sumber" id="verify-source-upload" value="upload" checked>
+          <label class="form-check-label" for="verify-source-upload">Upload ZIP/JPEG</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="radio" name="sumber" id="verify-source-latest" value="batch">
+          <label class="form-check-label" for="verify-source-latest">Use latest Batch Test results ({{ jumlah_berkas_batch }} signed {{ 'JPEG' if jumlah_berkas_batch == 1 else 'JPEGs' }})</label>
+        </div>
+      </fieldset>
+      {% endif %}
+      <div class="d-flex flex-wrap gap-2 align-items-end">
+        <div class="flex-grow-1" id="verify-upload-fields">
+          <label class="form-label fw-medium" for="berkas_verif">Signed images (ZIP or JPEG files)</label>
+          <input class="form-control" type="file" id="berkas_verif" name="berkas_verif" accept=".zip,.jpg,.jpeg" multiple {% if not jumlah_berkas_batch %}required{% endif %}>
+        </div>
+        <button type="submit" class="btn btn-primary"><i class="bi bi-shield-check me-1"></i> Verify Batch</button>
       </div>
-      <button type="submit" class="btn btn-primary"><i class="bi bi-shield-check me-1"></i> Verify Batch</button>
     </form>
+
+    {% if jumlah_berkas_batch %}
+    <script>
+      (() => {
+        const form = document.getElementById('batch-verification-form');
+        const latest = document.getElementById('verify-source-latest');
+        const uploadFields = document.getElementById('verify-upload-fields');
+        const input = document.getElementById('berkas_verif');
+        const updateSource = () => {
+          uploadFields.hidden = latest.checked;
+          input.disabled = latest.checked;
+          input.required = !latest.checked;
+        };
+
+        form.addEventListener('change', updateSource);
+        window.addEventListener('pageshow', updateSource);
+        updateSource();
+      })();
+    </script>
+    {% endif %}
 
     {% if verif_batch %}
     <hr>
     <div class="small mb-2">
       <b>Result:</b> {{ verif_batch.n_valid }} of {{ verif_batch.baris|length }} images VALID,
       {{ verif_batch.baris|length - verif_batch.n_valid }} INVALID.
+      {% if verif_batch.sumber %}· {{ verif_batch.sumber }}{% endif %}
     </div>
     <div class="table-responsive">
       <table class="table table-clean table-hover align-middle mb-0">

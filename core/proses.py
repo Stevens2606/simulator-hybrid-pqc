@@ -46,7 +46,7 @@ def ukur_keygen(kombinasi):  # versi ringkas
     return kunci, rinci["keygen_total_ms"]  # ambil waktu totalnya saja
 
 
-def tandatangani_citra(img, kunci, nama_berkas=None):  # alur penandatanganan
+def tandatangani_citra(img, kunci, nama_berkas=None, *, jejak=None):  # alur penandatanganan
     """hash berkas -> tanda tangan ECDSA dan PQC -> paket biner -> ditanam di segmen APP15 JPEG.
 
     img harus dibuka dengan citra.buka_citra() dari berkas JPEG.
@@ -61,14 +61,18 @@ def tandatangani_citra(img, kunci, nama_berkas=None):  # alur penandatanganan
     nilai_hash = citra.hitung_hash(img)                                # H: hash byte berkas
     pesan = citra.hitung_pesan(kunci["kombinasi"], nama, nilai_hash)  # M: H + metadata paket
     t1 = time.perf_counter()  # t1: selesai hash
+    if jejak is not None:
+        jejak.append(("Sign", "hashlib", "sha256()", "Computed H and M"))
 
     rinci = {}  # wadah catatan waktu
-    sig_ecdsa, sig_pqc = hybrid.tandatangani(pesan, kunci, waktu=rinci)  # buat sigma1 dan sigma2
+    sig_ecdsa, sig_pqc = hybrid.tandatangani(pesan, kunci, waktu=rinci, jejak=jejak)  # buat sigma1 dan sigma2
     t2 = time.perf_counter()  # t2: selesai tanda tangan
 
     paket = citra.buat_paket(kunci["kombinasi"], nama, nilai_hash, sig_ecdsa, sig_pqc)  # susun paket biner
     jpeg_bertanda = citra.simpan_citra(img, paket)  # tanam paket ke JPEG
     t3 = time.perf_counter()  # t3: selesai simpan
+    if jejak is not None:
+        jejak.append(("Sign", "Simulator", "citra.simpan_citra()", "Stored signature package in APP15"))
 
     # berkas TANPA paket, sebagai pembanding pertambahan ukuran (tidak ikut diukur waktunya)
     ukuran_asli = citra.ukuran_tanpa_paket(img)  # ukuran tanpa paket
@@ -103,7 +107,7 @@ def _keterangan(hash_tersimpan, hash_dihitung):  # penjelasan tambahan bila tida
             "ditandatangani, paket berasal dari berkas lain, atau isi paket diubah.")
 
 
-def verifikasi_citra(img, kunci_publik_per_kombinasi):  # alur verifikasi
+def verifikasi_citra(img, kunci_publik_per_kombinasi, *, jejak=None):  # alur verifikasi
     """Mengembalikan dict berisi 'status' (VALID / TIDAK VALID), 'alasan', keterangan, dan waktu.
 
     kunci_publik_per_kombinasi: {kode_kombinasi: kunci_publik}
@@ -119,6 +123,8 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):  # alur verifikasi
     # Status awal TIDAK VALID. Diperiksa berurutan: jumlah paket, penguraian paket,
     # ketersediaan kunci publik, lalu kedua tanda tangan dan kecocokan hash.
     daftar_paket = citra.baca_semua_paket(img)  # cari semua paket
+    if jejak is not None:
+        jejak.append(("Verify", "Simulator", "citra.baca_semua_paket()", f"Signature packages found: {len(daftar_paket)}"))
     paket = daftar_paket[0] if len(daftar_paket) == 1 else None  # dipakai hanya bila tepat satu
 
     if not daftar_paket:  # tidak ada paket?
@@ -132,6 +138,8 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):  # alur verifikasi
             isi = None  # tandai tidak ada isi
             hasil["alasan"] = "Paket tanda tangan rusak atau tidak lengkap."  # catat alasannya
 
+        if jejak is not None:
+            jejak.append(("Verify", "Simulator", "citra.urai_paket()", "Package parsed" if isi is not None else "Invalid package"))
         if isi is not None:  # berhasil diurai?
             hasil["kombinasi"] = isi.kombinasi  # kombinasi dari paket
             hasil["nama_berkas_asal"] = isi.nama_berkas  # nama berkas dari paket
@@ -146,9 +154,11 @@ def verifikasi_citra(img, kunci_publik_per_kombinasi):  # alur verifikasi
                 pesan = citra.hitung_pesan(isi.kombinasi, isi.nama_berkas, nilai_hash)
                 hash_sesuai = isi.nilai_hash == nilai_hash    # hash yang tercatat harus sama dengan H'
                 t1 = time.perf_counter()  # t1: selesai baca dan hash
+                if jejak is not None:
+                    jejak.append(("Verify", "hashlib", "sha256()", "Recomputed H′ and M′"))
 
                 rinci = {}  # wadah catatan waktu
-                cek = hybrid.verifikasi(pesan, isi.sig_ecdsa, isi.sig_pqc, kunci_publik, waktu=rinci)  # periksa sigma1 dan sigma2
+                cek = hybrid.verifikasi(pesan, isi.sig_ecdsa, isi.sig_pqc, kunci_publik, waktu=rinci, jejak=jejak)  # periksa sigma1 dan sigma2
                 t2 = time.perf_counter()  # t2: selesai cek
 
                 hasil["waktu_baca_hash_ms"] = _ms(t0, t1)          # baca paket + urai + hitung hash ulang
@@ -284,7 +294,7 @@ def ukuran_kunci(kunci):  # ukuran empat kunci
             "pqc_privat": _panjang_kunci(kunci.get("pqc_privat"))}  # privat PQC
 
 
-def buat_citra_uji(jenis, data_bertanda, data_lain=None, parameter=None, kunci_ecdsa=None):  # membuat berkas uji sesuai pilihan
+def buat_citra_uji(jenis, data_bertanda, data_lain=None, parameter=None, kunci_ecdsa=None, *, jejak=None):  # membuat berkas uji sesuai pilihan
     """Membuat berkas uji dari citra bertanda tangan (halaman Status and Verification).
 
     jenis      : None/"tanpa" (tanpa gangguan), atau salah satu nama di MANIPULASI_CITRA /
@@ -300,14 +310,25 @@ def buat_citra_uji(jenis, data_bertanda, data_lain=None, parameter=None, kunci_e
     img = citra.buka_citra(data_bertanda)  # buka citra bertanda
     paket = citra.baca_paket(img)  # ambil paketnya
     if jenis in manipulasi.MANIPULASI_CITRA:  # termasuk manipulasi citra?
-        return manipulasi.MANIPULASI_CITRA[jenis](img, paket, **(parameter or {}))  # jalankan fungsinya
+        fungsi = manipulasi.MANIPULASI_CITRA[jenis]
+        data_uji = fungsi(img, paket, **(parameter or {}))
+        if jejak is not None:
+            jejak.append(("Scenario", "Simulator", f"manipulasi.{fungsi.__name__}()", "Prepared test image"))
+        return data_uji
     if jenis == manipulasi.SERANGAN_KUANTUM:  # demo serangan kuantum?
         if kunci_ecdsa is None:  # kunci curian harus ada
             raise ValueError("Simulasi serangan kuantum membutuhkan kunci privat ECDSA pengirim")  # tolak
-        return manipulasi.serangan_kunci_ecdsa_bocor(img, paket, kunci_ecdsa)  # jalankan demo
+        data_uji = manipulasi.serangan_kunci_ecdsa_bocor(img, paket, kunci_ecdsa)
+        if jejak is not None:
+            jejak.append(("Scenario", "Simulator", "manipulasi.serangan_kunci_ecdsa_bocor()", "Prepared test image"))
+        return data_uji
     if jenis in manipulasi.MANIPULASI_TANDA_TANGAN:  # termasuk manipulasi tanda tangan?
         paket_lain = citra.baca_paket(citra.buka_citra(data_lain)) if data_lain else None  # ambil paket citra lain bila ada
-        return manipulasi.MANIPULASI_TANDA_TANGAN[jenis](img, paket, paket_citra_lain=paket_lain)  # jalankan fungsinya
+        fungsi = manipulasi.MANIPULASI_TANDA_TANGAN[jenis]
+        data_uji = fungsi(img, paket, paket_citra_lain=paket_lain)
+        if jejak is not None:
+            jejak.append(("Scenario", "Simulator", f"manipulasi.{fungsi.__name__}()", "Prepared test image"))
+        return data_uji
     raise ValueError(f"Jenis manipulasi tidak dikenal: {jenis}")  # pilihan tidak dikenal
 
 
@@ -694,55 +715,61 @@ MAKS_BATCH_CITRA = 30          # sama dengan jumlah citra sampel penelitian
 _EKSTENSI_JPEG = (".jpg", ".jpeg")
 
 
-def baca_berkas_batch(berkas):  # mengumpulkan citra untuk batch
-    """Mengumpulkan citra JPEG dari unggahan: berkas .zip dan/atau beberapa berkas .jpg/.jpeg.
+def baca_berkas_batch(berkas, *, maks_citra=MAKS_BATCH_CITRA, maks_byte=None, nama_dengan_folder=False,
+                      hanya_belum_bertanda=False):
+    """Baca JPEG dari unggahan atau ZIP tanpa mengekstrak arsip ke disk."""
+    import zipfile
+    from pathlib import PurePosixPath
 
-    berkas  : daftar (nama_berkas, isi_bytes) dari form unggah
-    Mengembalikan (daftar_citra, dilewati):
-      daftar_citra : [(nama, isi_bytes)] paling banyak MAKS_BATCH_CITRA, urut sesuai unggahan
-      dilewati     : [(nama, alasan)] berkas yang tidak dipakai beserta alasannya
-    Isi zip dibaca langsung di memori, tidak diekstrak ke disk.
-    """
-    import zipfile  # membaca ZIP
-    from pathlib import PurePosixPath  # membaca path di dalam ZIP
+    daftar, dilewati = [], []
+    total_byte = 0
 
-    calon, dilewati = [], []  # calon citra dan yang dilewati
-    for nama, isi in berkas:  # untuk setiap unggahan
-        if nama.lower().endswith(".zip"):  # berkas ZIP?
-            try:  # coba buka
-                with zipfile.ZipFile(io.BytesIO(isi)) as arsip:  # buka di memori
-                    for info in arsip.infolist():  # untuk tiap isi ZIP
-                        # zip buatan Windows kadang memakai '\\' sebagai pemisah folder;
-                        # disamakan dengan '/' agar yang dipakai hanya nama berkasnya
-                        bagian = PurePosixPath(info.filename.replace("\\", "/"))  # samakan pemisah folder
-                        if info.is_dir() or "__MACOSX" in bagian.parts or bagian.name.startswith("."):  # folder atau berkas sistem?
-                            continue                                  # folder dan berkas sistem macOS
-                        if bagian.suffix.lower() not in _EKSTENSI_JPEG:  # bukan JPEG?
-                            dilewati.append((bagian.name, "not a JPEG file"))  # catat alasannya
-                            continue  # lewati
-                        calon.append((bagian.name, arsip.read(info)))  # simpan sebagai calon
-            except zipfile.BadZipFile:  # ZIP rusak
-                dilewati.append((nama, "the ZIP file cannot be read"))  # catat
-        elif nama.lower().endswith(_EKSTENSI_JPEG):  # berkas JPEG langsung?
-            calon.append((nama, isi))  # simpan
-        else:  # jenis lain
-            dilewati.append((nama, "not a JPEG or ZIP file"))  # catat
+    def tambah(nama, ukuran, baca):
+        nonlocal total_byte
+        if len(daftar) >= maks_citra:
+            dilewati.append((nama, f"more than {maks_citra} images"))
+            return
+        if maks_byte is not None and total_byte + ukuran > maks_byte:
+            dilewati.append((nama, f"the batch exceeds {maks_byte // (1024 * 1024)} MB of uncompressed JPEG data"))
+            return
+        try:
+            isi = baca()
+        except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+            dilewati.append((nama, "the ZIP entry cannot be read"))
+            return
+        total_byte += len(isi)
+        try:
+            img = citra.buka_citra(isi)
+        except Exception:
+            dilewati.append((nama, "the file cannot be read as a JPEG image"))
+            return
+        if hanya_belum_bertanda and ada_paket(img):
+            dilewati.append((nama, "already signed; use Batch Verification"))
+            return
+        daftar.append((nama, isi))
 
-    daftar = []  # daftar akhir
-    for nama, isi in calon:  # untuk tiap calon
-        if len(daftar) >= MAKS_BATCH_CITRA:  # sudah 30?
-            dilewati.append((nama, f"more than {MAKS_BATCH_CITRA} images"))  # catat kelebihannya
-            continue  # lewati
-        try:  # coba buka
-            citra.buka_citra(isi)                                     # pastikan benar-benar JPEG
-        except Exception:  # gagal
-            dilewati.append((nama, "the file cannot be read as a JPEG image"))  # catat
-            continue  # lewati
-        daftar.append((nama, isi))  # masukkan ke daftar
-    return daftar, dilewati  # kembalikan dua daftar
+    for nama, isi in berkas:
+        if nama.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(isi)) as arsip:
+                    for info in arsip.infolist():
+                        bagian = PurePosixPath(info.filename.replace("\\", "/"))
+                        if info.is_dir() or "__MACOSX" in bagian.parts or bagian.name.startswith("."):
+                            continue
+                        nama_entri = bagian.as_posix() if nama_dengan_folder else bagian.name
+                        if bagian.suffix.lower() not in _EKSTENSI_JPEG:
+                            dilewati.append((nama_entri, "not a JPEG file"))
+                            continue
+                        tambah(nama_entri, info.file_size, lambda: arsip.read(info))
+            except zipfile.BadZipFile:
+                dilewati.append((nama, "the ZIP file cannot be read"))
+        elif nama.lower().endswith(_EKSTENSI_JPEG):
+            tambah(nama, len(isi), lambda: isi)
+        else:
+            dilewati.append((nama, "not a JPEG or ZIP file"))
+    return daftar, dilewati
 
-
-def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None, simpan=None):  # tanda tangan + verifikasi massal
+def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None, simpan=None, *, jejak_batch=None):  # tanda tangan + verifikasi massal
     """Menandatangani lalu memverifikasi setiap citra dengan setiap kombinasi yang dipilih.
 
     daftar_citra     : [(nama, isi_bytes)] dari baca_berkas_batch()
@@ -775,8 +802,14 @@ def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None, sim
             if progres:  # ada pelapor progres?
                 progres(selesai, total, f"{KOMBINASI[kombinasi]['label']} · {nama}")  # laporkan
             img = citra.buka_citra(isi)  # buka citra
-            jpeg_ttd, info = tandatangani_citra(img, kunci, nama_berkas=nama)  # tanda tangani
-            cek = verifikasi_citra(citra.buka_citra(jpeg_ttd), kunci_pub)  # verifikasi hasilnya
+            jejak = None
+            if jejak_batch is not None:
+                jejak = [("Open image", "Pillow", "Image.open() / Image.load()", "Opened batch image")]
+            jpeg_ttd, info = tandatangani_citra(img, kunci, nama_berkas=nama, jejak=jejak)
+            img_bertanda = citra.buka_citra(jpeg_ttd)
+            if jejak is not None:
+                jejak.append(("Verify", "Pillow", "Image.open() / Image.load()", "Opened signed JPEG"))
+            cek = verifikasi_citra(img_bertanda, kunci_pub, jejak=jejak)
             if simpan is not None:  # diminta menyimpan?
                 simpan["berkas"].append((kombinasi, nama, jpeg_ttd))  # simpan berkas bertanda
             baris.append({  # satu baris hasil
@@ -794,13 +827,16 @@ def uji_batch(daftar_citra, daftar_kombinasi, progres=None, dibatalkan=None, sim
                 "pertambahan_file_persen": (100.0 * info["pertambahan_file"] / info["ukuran_file_asli"]  # tambahan dalam persen
                                             if info["ukuran_file_asli"] else 0.0),
             })
+            if jejak_batch is not None:
+                jejak_batch.append({"nama": nama, "kombinasi": kombinasi, "status": cek["status"],
+                                    "alasan": cek["alasan"], "jejak": jejak})
             selesai += 1  # hitung yang selesai
     if progres:  # ada pelapor?
         progres(selesai, total, "")  # laporan terakhir
     return baris, keygen_ms  # kembalikan hasil
 
 
-def verifikasi_dengan_beberapa_kunci(img, daftar_sumber_kunci):  # verifikasi dengan beberapa kunci
+def verifikasi_dengan_beberapa_kunci(img, daftar_sumber_kunci, *, jejak=None):  # verifikasi dengan beberapa kunci
     """Verifikasi satu citra dengan beberapa sumber kunci publik milik sesi yang sama.
 
     daftar_sumber_kunci : [{kode_kombinasi: kunci_publik}, ...], urut dari yang diutamakan.
@@ -824,17 +860,27 @@ def verifikasi_dengan_beberapa_kunci(img, daftar_sumber_kunci):  # verifikasi de
             return 2  # hampir pasti kunci yang benar
         return 0 if h["alasan"] == tanpa_kunci else 1  # kunci tidak ada, atau ada tetapi keduanya gagal
 
-    cadangan = None  # hasil gagal yang disimpan
-    for sumber in daftar_sumber_kunci:  # coba tiap sumber kunci
-        h = verifikasi_citra(img, sumber)  # verifikasi
-        if h["status"] == "VALID":  # valid?
-            return h  # langsung kembalikan
-        if cadangan is None or peringkat(h) > peringkat(cadangan):  # pilih hasil gagal paling informatif
-            cadangan = h  # simpan
-    return cadangan if cadangan is not None else verifikasi_citra(img, {})  # kembalikan hasil gagal
+    cadangan, jejak_cadangan = None, None
+    jumlah_sumber = 0
+    for sumber in daftar_sumber_kunci:
+        jumlah_sumber += 1
+        percobaan = [] if jejak is not None else None
+        h = verifikasi_citra(img, sumber, jejak=percobaan)
+        if h["status"] == "VALID":
+            cadangan, jejak_cadangan = h, percobaan
+            break
+        if cadangan is None or peringkat(h) > peringkat(cadangan):
+            cadangan, jejak_cadangan = h, percobaan
+    if cadangan is None:
+        return verifikasi_citra(img, {}, jejak=jejak)
+    if jejak is not None:
+        jejak.append(("Verify", "Simulator", "verifikasi_dengan_beberapa_kunci()",
+                      f"Key sources checked: {jumlah_sumber}. Showing the checks for the reported result."))
+        jejak.extend(jejak_cadangan)
+    return cadangan
 
 
-def verifikasi_batch(daftar_citra, kunci_publik_per_kombinasi):  # verifikasi banyak citra
+def verifikasi_batch(daftar_citra, kunci_publik_per_kombinasi, *, rekam_jejak=False):  # verifikasi banyak citra
     """Memverifikasi sekumpulan citra bertanda tangan sekaligus (sisi penerima).
 
     daftar_citra               : [(nama, isi_bytes)] dari baca_berkas_batch()
@@ -855,5 +901,9 @@ def verifikasi_batch(daftar_citra, kunci_publik_per_kombinasi):  # verifikasi ba
             img = citra.buka_citra(isi)  # buka citra
         except Exception:                      # sudah dicek di baca_berkas_batch, dijaga sekali lagi
             continue  # lewati
-        hasil.append((nama, verifikasi_dengan_beberapa_kunci(img, daftar_sumber)))  # verifikasi dan catat
+        jejak = [("Open image", "Pillow", "Image.open() / Image.load()", "Opened batch image")] if rekam_jejak else None
+        cek = verifikasi_dengan_beberapa_kunci(img, daftar_sumber, jejak=jejak)
+        if rekam_jejak:
+            cek["jejak"] = jejak
+        hasil.append((nama, cek))
     return hasil  # kembalikan semua hasil

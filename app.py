@@ -41,6 +41,7 @@ import secrets  # membuat kode acak
 import zipfile  # membuat berkas ZIP
 import csv  # menulis CSV
 import statistics  # menghitung rata-rata
+import tempfile
 import threading  # menjalankan batch di latar belakang
 import time  # waktu dan jam
 from pathlib import Path  # mengolah nama berkas
@@ -399,6 +400,15 @@ def ringkas_verifikasi(hasil):  # merapikan hasil untuk tampilan
     }
 
 
+def catat_jejak_verifikasi(s, halaman, nama, hasil, jejak, skenario=None):
+    aktivitas = s.setdefault("jejak_verifikasi", [])
+    aktivitas.append({"nama": nama, "sumber": halaman, "skenario": skenario,
+                      "id": secrets.token_hex(4), "waktu": time.strftime("%H:%M:%S"),
+                      "status": hasil["status_en"], "alasan": hasil["alasan"],
+                      "kombinasi": hasil["kombinasi"], "jejak": jejak})
+    del aktivitas[:-MAKS_CITRA_PER_SESI]
+
+
 def kombinasi_per_algoritma():  # kelompokkan kombinasi
     """Mengelompokkan 17 kombinasi per keluarga algoritma, untuk pilihan di halaman Sign Image."""
     kelompok = {a: [] for a in URUTAN_ALGORITMA}  # wadah per keluarga
@@ -446,12 +456,17 @@ def sign():  # fungsinya
             except Exception:  # gagal
                 img = None
                 pesan = "The file cannot be read as an image."  # pesan galat
-            if img is not None:  # berhasil dibuka?
+            if img is not None and proses.ada_paket(img):
+                pesan = "This image is already signed. Use External File Verification to check its signature."
+            elif img is not None:  # berhasil dibuka dan belum bertanda tangan
                 kunci = kunci_untuk(s, kombinasi)  # ambil atau buat kunci
-                jpeg_ttd, info = proses.tandatangani_citra(img, kunci, nama_berkas=berkas.filename)  # tanda tangani
+                jejak = [("Open image", "Pillow", "Image.open() / Image.load()", "Opened uploaded image")]
+                jpeg_ttd, info = proses.tandatangani_citra(img, kunci, nama_berkas=berkas.filename, jejak=jejak)
                 # Berkas hasil dibuka ulang dari byte-nya (seolah diunduh penerima), lalu diverifikasi dengan kunci PUBLIK saja.
                 # Dari sini diambil waktu verifikasi (waktu_cek_ttd_ms) yang ditampilkan di halaman Sign Image.
-                cek = proses.verifikasi_citra(proses.buka_citra(jpeg_ttd), kunci_publik_sesi(s))  # langsung verifikasi sebagai cek
+                jpeg_hasil = proses.buka_citra(jpeg_ttd)
+                jejak.append(("Verify", "Pillow", "Image.open() / Image.load()", "Opened signed JPEG"))
+                cek = proses.verifikasi_citra(jpeg_hasil, kunci_publik_sesi(s), jejak=jejak)
                 hasil = {  # data untuk ditampilkan
                     "id": secrets.token_hex(4),  # kode unik citra
                     "nama": Path(berkas.filename).stem,  # nama tanpa ekstensi
@@ -465,6 +480,9 @@ def sign():  # fungsinya
                     "total_ms": info.get("waktu_total_ms", 0.0),
                     "verif_ms": cek.get("waktu_cek_ttd_ms") or 0.0,          # waktu verifikasi (Tabel 2.7)
                     "verif_total_ms": cek.get("waktu_verifikasi_ms", 0.0),   # proses verifikasi keseluruhan
+                    "nama_berkas": Path(berkas.filename).name,
+                    "status_verifikasi": en_status(status_dari(cek)),
+                    "jejak": jejak,
                     "sig_ecdsa": info.get("ukuran_sig_ecdsa"),
                     "sig_pqc": info.get("ukuran_sig_pqc"),
                     "paket": info.get("ukuran_paket"),
@@ -564,9 +582,11 @@ def verifikasi():  # fungsinya
                 kunci_ecdsa = s["kunci"][dipilih["info"]["kombinasi"]]["ecdsa_privat"]  # berikan kunci ECDSA pengirim
             # Berkas bertanda tangan dimanipulasi (meniru gangguan di perjalanan), lalu diverifikasi
             # dengan kunci publik sesi.
-            data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain, parameter, kunci_ecdsa)  # buat berkas uji
-            img_uji = proses.buka_citra(data_uji)  # buka berkas uji
-            hasil = ringkas_verifikasi(proses.verifikasi_citra(img_uji, kunci_publik_sesi(s)))  # verifikasi dengan kunci publik
+            jejak = []
+            data_uji = proses.buat_citra_uji(jenis, dipilih["file"], data_lain, parameter, kunci_ecdsa, jejak=jejak)
+            img_uji = proses.buka_citra(data_uji)
+            jejak.append(("Open image", "Pillow", "Image.open() / Image.load()", "Opened scenario image"))
+            hasil = ringkas_verifikasi(proses.verifikasi_citra(img_uji, kunci_publik_sesi(s), jejak=jejak))
             # sisi pengirim: hash citra asli (dihitung saat penandatanganan)
             hasil["hash_ttd"] = dipilih["info"]["hash"]  # hash saat ditandatangani
             # sisi penerima: hash dihitung ulang dari citra yang diterima
@@ -577,6 +597,9 @@ def verifikasi():  # fungsinya
                 # hash di paket ditulis penyerang untuk citra palsu, jadi cocok dengan berkas palsu itu
                 hasil["alasan"] += (" In this simulation the hash in the package was written by the attacker "  # tambah penjelasan
                                     "for the forged image, so a matching hash does not mean the image is original.")
+            nama = dipilih["info"].get("nama_berkas", dipilih["info"]["nama"])
+            catat_jejak_verifikasi(s, "Status and Verification", nama, hasil, jejak,
+                                    skenario=hasil["manipulasi"] if jenis != "tanpa" else "No disturbance")
             # Harapan: tanpa manipulasi -> VALID; ada manipulasi -> INVALID. Antarmuka membandingkan hasil dengan harapan ini.
             hasil["harapan"] = "VALID" if jenis == "tanpa" else "INVALID"  # hasil yang diharapkan
             s["uji"] = data_uji          # byte berkas JPEG hasil manipulasi (atau berkas apa adanya)
@@ -645,7 +668,10 @@ def eksternal():  # fungsinya
                 ada_paket = proses.ada_paket(img)        # membedakan "tidak ada" dan "rusak"
                 # Verifikasi memakai kunci publik sesi ini DAN kunci publik tersimpan di JSON,
                 # sehingga citra dari sesi sebelumnya (sebelum app.py dijalankan ulang) tetap bisa VALID.
-                hasil = ringkas_verifikasi(proses.verifikasi_dengan_beberapa_kunci(img, sumber_kunci_penerima(s)))  # verifikasi
+                jejak = [("Open image", "Pillow", "Image.open() / Image.load()", "Opened uploaded image")]
+                hasil = ringkas_verifikasi(proses.verifikasi_dengan_beberapa_kunci(
+                    img, sumber_kunci_penerima(s), jejak=jejak))
+                catat_jejak_verifikasi(s, "External File Verification", Path(berkas.filename).name, hasil, jejak)
                 hasil["nama"] = berkas.filename  # nama berkas
                 hasil["hash_uji"] = proses.hash_hex(img)  # hash hitung ulang
                 s["uji"] = data  # simpan untuk pratinjau
@@ -659,7 +685,7 @@ def kinerja():  # fungsinya
     return _tampilkan_kinerja()  # tampilkan
 
 
-def _tampilkan_kinerja(pesan_batch=None, pesan_verif=None):  # menyusun data kinerja
+def _tampilkan_kinerja(pesan_batch=None, pesan_verif=None, unggahan_batch_dilewati=()):  # menyusun data kinerja
     s = sesi()  # data sesi
     baris = []  # baris tabel
     for k, data in KOMBINASI.items():  # untuk tiap kombinasi
@@ -687,8 +713,11 @@ def _tampilkan_kinerja(pesan_batch=None, pesan_verif=None):  # menyusun data kin
     maks_ver = max([b["verif"] for b in baris] + [1e-9])  # sama, untuk verifikasi
     legenda = [(a, WARNA_ALGORITMA[a]) for a in URUTAN_ALGORITMA if any(b["algoritma"] == a for b in baris)]  # keterangan warna
     batch = _BATCH.get(session.get("kode"))  # batch milik sesi
-    return render_template("kinerja.html", baris=baris, maks_ttd=maks_ttd, maks_ver=maks_ver, legenda=legenda,  # tampilkan halaman
+    return render_template("kinerja.html", baris=baris, maks_ttd=maks_ttd, maks_ver=maks_ver, legenda=legenda,
+                           jumlah_berkas_batch=len(berkas_batch_selesai(batch)),
+                           maks_batch_verif=proses.MAKS_BATCH_CITRA * len(KOMBINASI),  # tampilkan halaman
                            batch=batch, ringkasan_batch=_ringkasan_batch(batch), pesan_batch=pesan_batch,
+                           unggahan_batch_dilewati=unggahan_batch_dilewati,
                            verif_batch=s.get("verif_batch"), pesan_verif=pesan_verif,
                            kode_k=KODE_K, kelompok=kombinasi_per_algoritma(), maks_batch=proses.MAKS_BATCH_CITRA)
 
@@ -706,7 +735,9 @@ def _ringkasan_batch(batch):  # rata-rata hasil batch
         b = [x for x in batch["baris"] if x["kombinasi"] == k]  # ambil barisnya
         if not b:  # kosong?
             continue  # lewati
-        rata = lambda kunci: statistics.mean(x[kunci] for x in b if x[kunci] is not None)  # fungsi rata-rata
+        def rata(kunci):
+            nilai = [x[kunci] for x in b if x[kunci] is not None]
+            return statistics.mean(nilai) if nilai else None
         hasil.append({  # satu baris ringkasan
             "kombinasi": k, "kode_k": KODE_K[k], "n": len(b),
             "n_valid": sum(x["status"] == "VALID" for x in b),
@@ -726,10 +757,11 @@ def _jalankan_batch(job, daftar_citra, daftar_kombinasi):  # pekerjaan di latar 
     try:  # coba
         job["baris"], job["keygen_ms"] = proses.uji_batch(  # jalankan uji batch
             daftar_citra, daftar_kombinasi, progres=progres, dibatalkan=lambda: job["batal"],
-            simpan=job["simpan"])
-        job["status"] = "dibatalkan" if job["batal"] else "selesai"  # tandai selesai atau dibatalkan
+            simpan=job["simpan"], jejak_batch=job["jejak"])
+        status_akhir = "dibatalkan" if job["batal"] else "selesai"
     except Exception as e:                       # galat ditampilkan, server tetap berjalan
-        job["status"], job["galat"] = "gagal", f"{type(e).__name__}: {e}"  # catat galatnya
+        status_akhir = "gagal"
+        job["galat"] = f"{type(e).__name__}: {e}"
     # Kunci publik Batch Test juga dicatat ke JSON, agar ZIP citra bertanda tangan tetap dapat
     # diverifikasi setelah app.py dijalankan ulang. Dijalankan juga bila batch dibatalkan atau gagal,
     # karena citra yang sudah ditandatangani mungkin telah diunduh.
@@ -738,7 +770,8 @@ def _jalankan_batch(job, daftar_citra, daftar_kombinasi):  # pekerjaan di latar 
             proses.simpan_kunci_publik(kunci_pub, "batch")  # catat ke JSON
         except Exception as e:  # mis. folder tidak bisa ditulis
             job["galat"] = (job["galat"] or "") + f" (public key not saved: {type(e).__name__})"  # beri tahu
-    job["durasi_s"] = time.time() - job["mulai"]  # lama proses
+    # Halaman hasil membaca durasi setelah status akhir terlihat.
+    job.update(durasi_s=time.time() - job["mulai"], status=status_akhir)
 
 
 @app.route("/kinerja/batch", methods=["POST"])  # alamat mulai batch
@@ -749,20 +782,21 @@ def batch_mulai():  # fungsinya
     if lama and lama["status"] == "berjalan":  # masih berjalan?
         return _tampilkan_kinerja("A batch test is still running. Please wait or stop it first.")  # tolak
     berkas = [(f.filename, f.read()) for f in request.files.getlist("berkas") if f and f.filename]  # baca semua unggahan
-    daftar_kombinasi = [k for k in request.form.getlist("kombinasi") if k in KOMBINASI]  # kombinasi yang dipilih
+    daftar_kombinasi = list(dict.fromkeys(k for k in request.form.getlist("kombinasi") if k in KOMBINASI))  # kombinasi yang dipilih
     if not berkas:  # tidak ada berkas?
         return _tampilkan_kinerja("Please choose a ZIP file or several JPEG images first.")  # pesan
     if not daftar_kombinasi:  # tidak ada kombinasi?
         return _tampilkan_kinerja("Please choose at least one hybrid combination.")  # pesan
-    daftar_citra, dilewati = proses.baca_berkas_batch(berkas)  # kumpulkan citra JPEG
+    daftar_citra, dilewati = proses.baca_berkas_batch(berkas, hanya_belum_bertanda=True)
     if not daftar_citra:  # tidak ada citra?
-        return _tampilkan_kinerja("No JPEG image could be read from the uploaded files.")  # pesan
+        return _tampilkan_kinerja("No unsigned JPEG could be processed. Use Batch Verification for signed images.",
+                                  unggahan_batch_dilewati=dilewati)
     job = {"status": "berjalan", "selesai": 0, "total": len(daftar_citra) * len(daftar_kombinasi),  # data status pekerjaan
            "keterangan": "", "batal": False, "galat": None, "baris": [], "keygen_ms": {},
            "n_citra": len(daftar_citra), "n_kombinasi": len(daftar_kombinasi),
            "kombinasi": daftar_kombinasi,          # agar pilihan checkbox tetap setelah halaman dimuat ulang
            "simpan": {"kunci_publik": {}, "berkas": []},   # citra bertanda tangan + kunci publik (F-06)
-           "dilewati": dilewati, "mulai": time.time(), "durasi_s": None}
+           "dilewati": dilewati, "mulai": time.time(), "durasi_s": None, "jejak": []}
     _BATCH[kode] = job  # simpan
     threading.Thread(target=_jalankan_batch, args=(job, daftar_citra, daftar_kombinasi), daemon=True).start()  # jalankan di thread terpisah
     return redirect(url_for("kinerja") + "#batch")  # kembali ke halaman kinerja
@@ -827,28 +861,72 @@ def batch_unduh_citra(kode_k):  # fungsinya
     return send_file(buf, mimetype="application/zip", as_attachment=True, download_name=nama_zip)  # kirim
 
 
+def berkas_batch_selesai(job):
+    if job and job["status"] in ("selesai", "dibatalkan"):
+        return job["simpan"]["berkas"]
+    return ()
+
+
+def entri_batch(berkas):
+    """Nama ZIP yang unik untuk setiap pasangan citra dan kombinasi."""
+    for nomor, (kombinasi, nama, isi) in enumerate(berkas, start=1):
+        stem = _nama_aman(Path(nama).stem) or "image"
+        yield f"{KODE_K[kombinasi]}/{nomor:03d}_{stem}.jpg", isi
+
+
+@app.route("/kinerja/batch/citra")
+def batch_unduh_semua_citra():
+    berkas = berkas_batch_selesai(_BATCH.get(session.get("kode")))
+    if not berkas:
+        abort(404)
+    buf = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+    try:
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as arsip:
+            for nama, isi in entri_batch(berkas):
+                arsip.writestr(nama, isi)
+        ukuran = buf.tell()
+        buf.seek(0)
+        respons = send_file(buf, mimetype="application/zip", as_attachment=True,
+                            download_name="signed_all_combinations.zip")
+    except Exception:
+        buf.close()
+        raise
+    respons.content_length = ukuran
+    return respons
+
+
 @app.route("/kinerja/batch/verifikasi", methods=["POST"])  # alamat verifikasi massal
 def batch_verifikasi():  # fungsinya
     s = sesi()  # data sesi
-    berkas = [(f.filename, f.read()) for f in request.files.getlist("berkas_verif") if f and f.filename]  # baca unggahan
-    if not berkas:  # kosong?
-        return _tampilkan_kinerja(pesan_verif="Please choose a ZIP file or several signed JPEG images first.")  # pesan
-    daftar_citra, dilewati = proses.baca_berkas_batch(berkas)  # kumpulkan citra
-    if not daftar_citra:  # tidak ada?
-        return _tampilkan_kinerja(pesan_verif="No JPEG image could be read from the uploaded files.")  # pesan
+    job = _BATCH.get(session.get("kode"))
+    dari_batch = request.form.get("sumber") == "batch"
+    if dari_batch:
+        daftar_citra, dilewati = list(entri_batch(berkas_batch_selesai(job))), []
+        if not daftar_citra:
+            return _tampilkan_kinerja(pesan_verif="No completed Batch Test results are available.")
+    else:
+        berkas = [(f.filename, f.read()) for f in request.files.getlist("berkas_verif") if f and f.filename]
+        if not berkas:
+            return _tampilkan_kinerja(pesan_verif="Please choose a ZIP file or several signed JPEG images first.")
+        daftar_citra, dilewati = proses.baca_berkas_batch(
+            berkas, maks_citra=proses.MAKS_BATCH_CITRA * len(KOMBINASI),
+            maks_byte=app.config["MAX_CONTENT_LENGTH"], nama_dengan_folder=True)
+        if not daftar_citra:
+            return _tampilkan_kinerja(pesan_verif="No JPEG image could be read from the uploaded files.")
     # Kunci publik: dari Batch Test terakhir, dari halaman Sign Image (sesi), dan dari berkas JSON
     # (kunci sesi-sesi sebelumnya). Satu kombinasi bisa punya beberapa pasangan kunci; semuanya
     # dicoba, batch lebih dulu karena ZIP biasanya berasal dari batch.
-    job = _BATCH.get(session.get("kode"))  # pekerjaan batch terakhir
     kunci_batch = dict(job["simpan"]["kunci_publik"]) if job else {}  # kunci publik batch
     daftar_kunci = sumber_kunci_penerima(s, kunci_batch)  # batch + sesi + JSON
     baris = []  # wadah hasil
-    for nama, hasil in proses.verifikasi_batch(daftar_citra, daftar_kunci):  # verifikasi tiap citra
+    for nama, hasil in proses.verifikasi_batch(daftar_citra, daftar_kunci, rekam_jejak=True):
         r = ringkas_verifikasi(hasil)  # rapikan hasil
         r["nama"] = nama  # nama berkas
         r["kode_k"] = KODE_K.get(r["kombinasi"], "–")  # nomor K
+        r["jejak"] = hasil["jejak"]
         baris.append(r)  # tambahkan
-    s["verif_batch"] = {"baris": baris, "dilewati": dilewati,  # simpan ringkasan
+    s["verif_batch"] = {"baris": baris, "dilewati": dilewati,
+                        "sumber": "Latest Batch Test" if dari_batch else "Uploaded files",
                         "n_valid": sum(r["status"] == "VALID" for r in baris)}
     return redirect(url_for("kinerja") + "#verif-batch")  # kembali ke halaman
 
@@ -858,7 +936,7 @@ def batch_verifikasi():  # fungsinya
 def konfigurasi():  # fungsinya
     """Menampilkan konfigurasi sistem dan membuktikan pustaka kriptografi benar-benar dipanggil.
 
-    GET  : menampilkan sistem operasi, versi Python, serta nama, versi, dan lokasi tiap pustaka.
+    GET  : menampilkan konfigurasi sistem dan hasil Sign Image terakhir di sesi ini.
     POST : menjalankan uji pemanggilan pustaka untuk kombinasi yang dipilih (tombol Run test).
     """
     uji, pesan = None, None  # nilai awal
@@ -871,8 +949,22 @@ def konfigurasi():  # fungsinya
                 uji = proses.uji_pustaka(dipilih)  # bangkitkan kunci, tanda tangani, verifikasi
             except Exception as e:                 # galat ditampilkan, server tetap berjalan
                 pesan = f"The test could not be run: {type(e).__name__}: {e}"  # tampilkan galatnya
+    s = sesi()
+    aktivitas_sesi = [c["info"] for c in reversed(s["citra"])]
+    aktivitas = None
+    if aktivitas_sesi:
+        id_citra = request.args.get("citra")
+        aktivitas = next((info for info in aktivitas_sesi if info["id"] == id_citra), aktivitas_sesi[0])
+    jejak_verifikasi = list(reversed(s.get("jejak_verifikasi", [])))
+    id_verifikasi = request.args.get("verifikasi")
+    verifikasi_pilihan = next((r for r in jejak_verifikasi if r["id"] == id_verifikasi),
+                              jejak_verifikasi[0] if jejak_verifikasi else None)
     return render_template("konfigurasi.html",  # tampilkan halaman
                            cfg=proses.konfigurasi(),  # konfigurasi sistem dan pustaka
+                           aktivitas=aktivitas, aktivitas_sesi=aktivitas_sesi, kombinasi=KOMBINASI,
+                           jejak_verifikasi=jejak_verifikasi, verifikasi_pilihan=verifikasi_pilihan,
+                           batch_test=_BATCH.get(session.get("kode")), batch_verif=s.get("verif_batch"),
+                           en_status=en_status, en_alasan=en_alasan,
                            uji=uji, pesan=pesan, dipilih=dipilih,  # hasil uji dan pilihan
                            kelompok=kombinasi_per_algoritma())  # pilihan kombinasi
 

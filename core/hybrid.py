@@ -86,12 +86,14 @@ def kunci_publik_dari(kunci):  # membuat salinan kunci tanpa kunci privat
 
 
 # -------- Penandatanganan
-def tandatangani(hash_citra, kunci, waktu=None):  # membuat dua tanda tangan
+def tandatangani(hash_citra, kunci, waktu=None, *, jejak=None):  # membuat dua tanda tangan
     """Pesan M yang SAMA (32 byte, dari citra.hitung_pesan) ditandatangani terpisah oleh ECDSA dan PQC."""
     t0 = time.perf_counter()  # mulai hitung waktu
     # sigma1 (ECDSA, format DER). Catatan: variabel `hash_citra` berisi pesan M, bukan hash berkas H.
     sig_ecdsa = kunci["ecdsa_privat"].sign(hash_citra, ECDSA_ALGO)  # tanda tangani M dengan kunci privat ECDSA (sigma1)
     t_ecdsa = _ms(t0)  # lama tanda tangan ECDSA (ms)
+    if jejak is not None:
+        jejak.append(("Sign", "cryptography", "EllipticCurvePrivateKey.sign()", "Signature created"))
 
     nama_pqc = KOMBINASI[kunci["kombinasi"]]["pqc"]  # nama algoritma PQC dari kombinasi kunci
     with oqs.Signature(nama_pqc, secret_key=kunci["pqc_privat"]) as pqc:  # siapkan objek PQC dan muat kunci privatnya
@@ -99,6 +101,8 @@ def tandatangani(hash_citra, kunci, waktu=None):  # membuat dua tanda tangan
         # sigma2 (PQC) atas M yang sama. Kedua tanda tangan tidak saling bergantung.
         sig_pqc = pqc.sign(hash_citra)  # tanda tangani M yang sama dengan PQC (sigma2)
         t_pqc = _ms(t0)  # lama tanda tangan PQC (ms)
+    if jejak is not None:
+        jejak.append(("Sign", "liboqs via liboqs-python", "oqs.Signature.sign()", "Signature created"))
 
     if waktu is not None:  # hanya kalau waktu diminta
         waktu["ttd_ecdsa_ms"] = t_ecdsa  # simpan waktu ECDSA
@@ -108,7 +112,7 @@ def tandatangani(hash_citra, kunci, waktu=None):  # membuat dua tanda tangan
 
 
 # -------- Verifikasi
-def verifikasi(hash_citra, sig_ecdsa, sig_pqc, kunci_publik, waktu=None):  # memeriksa kedua tanda tangan dengan kunci publik
+def verifikasi(hash_citra, sig_ecdsa, sig_pqc, kunci_publik, waktu=None, *, jejak=None):  # memeriksa kedua tanda tangan dengan kunci publik
     # Cek ECDSA
     t0 = time.perf_counter()  # mulai hitung waktu
     try:  # coba verifikasi, bisa menimbulkan error
@@ -118,6 +122,8 @@ def verifikasi(hash_citra, sig_ecdsa, sig_pqc, kunci_publik, waktu=None):  # mem
     except InvalidSignature:  # error ini berarti tidak cocok
         ecdsa_ok = False  # tandai ECDSA gagal
     t_ecdsa = _ms(t0)  # lama verifikasi ECDSA (ms)
+    if jejak is not None:
+        jejak.append(("Verify", "cryptography", "EllipticCurvePublicKey.verify()", "Match" if ecdsa_ok else "No match"))
 
     # Cek PQC (tetap dicek walaupun ECDSA gagal, supaya alasan TIDAK VALID lengkap)
     nama_pqc = KOMBINASI[kunci_publik["kombinasi"]]["pqc"]  # nama algoritma PQC yang dipakai
@@ -125,6 +131,8 @@ def verifikasi(hash_citra, sig_ecdsa, sig_pqc, kunci_publik, waktu=None):  # mem
         t0 = time.perf_counter()  # mulai hitung waktu
         pqc_ok = pqc.verify(hash_citra, sig_pqc, kunci_publik["pqc_publik"])  # cek sigma2 terhadap M, hasilnya True atau False
         t_pqc = _ms(t0)  # lama verifikasi PQC (ms)
+    if jejak is not None:
+        jejak.append(("Verify", "liboqs via liboqs-python", "oqs.Signature.verify()", "Match" if pqc_ok else "No match"))
 
     if waktu is not None:  # hanya kalau waktu diminta
         waktu["verifikasi_ecdsa_ms"] = t_ecdsa  # simpan waktu ECDSA

@@ -1,8 +1,146 @@
 {% extends "base.html" %}
+{% macro tabel_jejak(daftar_jejak) %}
+    <div class="table-responsive">
+      <table class="table table-clean mb-0">
+        <thead class="table-head-surface">
+          <tr><th scope="col">Step</th><th scope="col">Library or module</th><th scope="col">Call</th><th scope="col">Result</th></tr>
+        </thead>
+        <tbody>
+          {% for tahap, pustaka, panggilan, hasil in daftar_jejak %}
+          <tr>
+            <td>{{ tahap }}</td>
+            <td>{{ pustaka }}</td>
+            <td class="mono">{{ panggilan }}</td>
+            <td>{{ hasil }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+{% endmacro %}
+
 {% block isi %}
 <div class="page-header">
   <h1 class="judul-halaman">Configuration</h1>
-  <p class="page-subtitle">System configuration of the machine that runs this simulator, and proof that the cryptographic libraries are actually called while the application is running. Every value on this page is read from the running server process, not written into the page.</p>
+  <p class="page-subtitle">View the simulator runtime, the libraries it uses, and the results of signing or testing.</p>
+</div>
+
+<div class="card mb-4" id="aktivitas-sign">
+  <div class="card-header d-flex align-items-center gap-2">
+    <i class="bi bi-activity text-muted-custom" aria-hidden="true"></i>
+    <span>Image Signing Trace</span>
+  </div>
+  {% if aktivitas %}
+  <div class="card-body">
+    <form method="get" class="row g-2 align-items-end mb-3">
+      <div class="col-sm-8 col-lg-6">
+        <label class="form-label" for="trace-image">Signed image in this session</label>
+        <select class="form-select" id="trace-image" name="citra">
+          {% for info in aktivitas_sesi %}
+          <option value="{{ info.id }}" {% if info.id == aktivitas.id %}selected{% endif %}>
+            {{ info.get('nama_berkas', info.nama) }} · {{ info.waktu }} · {{ kombinasi[info.kombinasi].label }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-auto"><button type="submit" class="btn btn-outline-secondary">View trace</button></div>
+    </form>
+    <p class="mb-2"><strong>{{ aktivitas.get('nama_berkas', aktivitas.nama) }}</strong> · {{ kombinasi[aktivitas.kombinasi].label }}</p>
+    {% if aktivitas.get('jejak') %}
+    {{ tabel_jejak(aktivitas.jejak) }}
+    {% else %}
+    <p class="small mb-0">A trace is available for images signed after this feature was added.</p>
+    {% endif %}
+    <p class="small mb-0 mt-3">
+      <strong>JPEG verification:</strong> {{ aktivitas.get('status_verifikasi', 'Unavailable') }}
+      · <strong>Signing:</strong> {{ '%.3f' | format(aktivitas.ttd_ms) }} ms
+      · <strong>Verification:</strong> {{ '%.3f' | format(aktivitas.verif_total_ms) }} ms
+    </p>
+  </div>
+  {% else %}
+  <div class="card-body small">Sign a JPEG on <a href="{{ url_for('sign') }}">Sign Image</a> to see which libraries were called and how the resulting JPEG verified.</div>
+  {% endif %}
+</div>
+
+<div class="card mb-4" id="verification-trace">
+  <div class="card-header">Verification Trace</div>
+  <div class="card-body">
+    {% if verifikasi_pilihan %}
+    <form method="get" action="{{ url_for('konfigurasi') }}#verification-trace" class="row g-2 align-items-end mb-3">
+      <div class="col-sm-9">
+        <label class="form-label" for="verification-image">Verification in this session</label>
+        <select class="form-select" id="verification-image" name="verifikasi">
+          {% for info in jejak_verifikasi %}
+          <option value="{{ info.id }}" {% if info.id == verifikasi_pilihan.id %}selected{% endif %}>
+            {{ info.sumber }} · {{ info.nama }}{% if info.skenario %} · {{ info.skenario }}{% endif %} · {{ info.waktu }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-auto"><button type="submit" class="btn btn-outline-secondary">View trace</button></div>
+    </form>
+    <p class="mb-2"><strong>{{ verifikasi_pilihan.nama }}</strong> · {{ verifikasi_pilihan.sumber }}{% if verifikasi_pilihan.skenario %} · {{ verifikasi_pilihan.skenario }}{% endif %}</p>
+    <p><strong>{{ verifikasi_pilihan.status }}</strong> · {{ verifikasi_pilihan.alasan }}</p>
+    {{ tabel_jejak(verifikasi_pilihan.jejak) }}
+    {% else %}
+    <p class="small mb-0">Verify an image on Status and Verification or External File Verification to see its trace.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% macro detail_batch(judul, parameter, baris, dilewati, total, keadaan=none) %}
+  {% set index = request.args.get(parameter, 0) | int %}
+  {% set index = index if 0 <= index < baris|length else 0 %}
+  {% set valid = baris | selectattr('status', 'equalto', 'VALID') | list | length %}
+  <section class="mb-4">
+    <h2 class="h6 fw-semibold">{{ judul }}</h2>
+    {% if keadaan == 'berjalan' %}
+    <p class="small">Running. Refresh this page to see the latest completed results.</p>
+    {% elif keadaan == 'dibatalkan' %}
+    <p class="small">Stopped.</p>
+    {% elif keadaan == 'gagal' %}
+    <p class="small">Batch failed. Completed results are shown below.</p>
+    {% endif %}
+    <p class="small mb-2">
+      Completed {{ baris|length }} of {{ total }} · VALID {{ valid }} · INVALID {{ baris|length - valid }} · Skipped uploads {{ dilewati|length }}
+    </p>
+    {% if baris %}
+    <form method="get" action="{{ url_for('konfigurasi') }}#batch-trace" class="row g-2 align-items-end mb-3">
+      <div class="col-sm-9">
+        <label class="form-label" for="{{ parameter }}">Image and combination</label>
+        <select class="form-select" id="{{ parameter }}" name="{{ parameter }}">
+          {% for item in baris %}
+          <option value="{{ loop.index0 }}" {% if loop.index0 == index %}selected{% endif %}>
+            {{ item.nama }} · {{ kombinasi.get(item.kombinasi, {}).get('label', 'Unknown combination') }}
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-auto"><button type="submit" class="btn btn-outline-secondary">View trace</button></div>
+    </form>
+    {% set item = baris[index] %}
+    <p><strong>{{ item.nama }}</strong> · <strong>{{ en_status(item.status) }}</strong> · {{ en_alasan(item.alasan) }}</p>
+    {{ tabel_jejak(item.jejak) }}
+    {% endif %}
+  </section>
+{% endmacro %}
+
+<div class="card mb-4" id="batch-trace">
+  <div class="card-header">Batch Trace</div>
+  <div class="card-body">
+    {% if batch_test %}
+    {{ detail_batch('Latest Batch Test', 'batch_test', batch_test.get('jejak', [])|list,
+                    batch_test.dilewati, batch_test.total, batch_test.status) }}
+    {% endif %}
+    {% if batch_verif %}
+    {% if batch_verif.sumber %}<p class="small mb-2">Verification source: {{ batch_verif.sumber }}</p>{% endif %}
+    {{ detail_batch('Latest Batch Verification', 'batch_verif', batch_verif.baris,
+                    batch_verif.dilewati, batch_verif.baris|length) }}
+    {% endif %}
+    {% if not batch_test and not batch_verif %}
+    <p class="small mb-0">Run a Batch Test or Batch Verification on Performance Comparison to see per-image results.</p>
+    {% endif %}
+  </div>
 </div>
 
 <!-- ============================ 1. Sistem operasi dan Python ============================ -->
