@@ -1,5 +1,11 @@
 {% extends "base.html" %}
 {% block isi %}
+<style>
+  .sign-file-picker:focus-within {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
+</style>
 <div class="page-header">
   <h1 class="judul-halaman">Sign Image</h1>
   <p class="page-subtitle">Upload an X-ray image and choose a hybrid combination. The image stays a JPEG file: both signatures are inserted into the JPEG metadata without re-compressing the image, so the pixel values do not change.</p>
@@ -20,7 +26,11 @@
         <form method="post" enctype="multipart/form-data">
           <div class="mb-3">
             <label for="citra" class="form-label">X-ray image (JPEG)</label>
-            <input class="form-control" type="file" id="citra" name="citra" accept=".jpg,.jpeg" required>
+            <div class="sign-file-picker position-relative d-flex align-items-start gap-2 rounded border p-2">
+              <span class="btn btn-light btn-sm text-nowrap flex-shrink-0" aria-hidden="true">Choose File</span>
+              <span id="sign-file-name" class="align-self-center small text-break" aria-live="polite">{% if hasil %}Last signed: {{ hasil.nama_berkas or hasil.nama }}{% else %}No file chosen{% endif %}</span>
+              <input class="position-absolute top-0 start-0 w-100 h-100 opacity-0" type="file" id="citra" name="citra" accept=".jpg,.jpeg" aria-describedby="sign-file-name" required>
+            </div>
           </div>
           <div class="mb-4">
             <label for="kombinasi" class="form-label">Hybrid combination ({{ KOMBINASI|length }} options)</label>
@@ -59,6 +69,7 @@
             <i class="bi bi-check-circle-fill fs-5"></i>
             <div>
               <div class="fw-semibold">Successfully signed</div>
+              <div class="small text-break">{{ hasil.nama_berkas or hasil.nama }}</div>
               <div class="small">{{ KOMBINASI[hasil.kombinasi].label }} · NIST Level {{ KOMBINASI[hasil.kombinasi].level_nist }}</div>
             </div>
           </div>
@@ -112,4 +123,13 @@
   <div class="card-footer small">The values on this page come from a single run for demonstration. The research data is collected with the test script (30 images × 10 repetitions).</div>
 </div>
 {% endif %}
+<script>
+  const signFileInput = document.getElementById("citra");
+  const signFileName = document.getElementById("sign-file-name");
+  const initialSignFileLabel = signFileName.textContent;
+
+  signFileInput.addEventListener("change", () => {
+    signFileName.textContent = signFileInput.files[0]?.name ?? initialSignFileLabel;
+  });
+</script>
 {% endblock %}
