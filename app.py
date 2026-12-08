@@ -446,7 +446,9 @@ def sign():  # fungsinya
             except Exception:  # gagal
                 img = None
                 pesan = "The file cannot be read as an image."  # pesan galat
-            if img is not None:  # berhasil dibuka?
+            if img is not None and proses.ada_paket(img):
+                pesan = "This image is already signed. Use External File Verification to check its signature."
+            elif img is not None:  # berhasil dibuka dan belum bertanda tangan
                 kunci = kunci_untuk(s, kombinasi)  # ambil atau buat kunci
                 jpeg_ttd, info = proses.tandatangani_citra(img, kunci, nama_berkas=berkas.filename)  # tanda tangani
                 # Berkas hasil dibuka ulang dari byte-nya (seolah diunduh penerima), lalu diverifikasi dengan kunci PUBLIK saja.
