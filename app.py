@@ -437,10 +437,15 @@ def beranda():  # fungsinya
 @app.route("/sign", methods=["GET", "POST"])  # halaman tanda tangan
 def sign():  # fungsinya
     s = sesi()  # data sesi
-    pesan, hasil = None, None  # pesan dan hasil kosong
+    pesan = None
+    # Citra terakhir sudah tersimpan di sesi bersama pratinjau dan file unduhnya.
+    hasil = s["citra"][-1]["info"] if s["citra"] else None
+    dipilih = hasil["kombinasi"] if hasil else None
     if request.method == "POST":  # tombol ditekan?
         berkas = request.files.get("citra")  # ambil berkas unggahan
         kombinasi = request.form.get("kombinasi")  # ambil pilihan kombinasi
+        if kombinasi in KOMBINASI:
+            dipilih = kombinasi
         if not berkas or not berkas.filename:  # tidak ada berkas?
             pesan = "Please choose an image file first."  # minta pilih berkas
         # Urutan: validasi masukan -> kunci -> tanda tangan -> verifikasi ulang -> tampilkan hasil.
@@ -497,8 +502,9 @@ def sign():  # fungsinya
                 s["citra"].append({"id": hasil["id"], "asli": data_asli, "file": jpeg_ttd, "info": hasil})  # simpan di sesi
                 s["citra"] = s["citra"][-MAKS_CITRA_PER_SESI:]  # sisakan 20 terakhir
                 s["riwayat"].append(hasil)  # catat untuk halaman kinerja
+                return redirect(url_for("sign"), code=303)
     return render_template("sign.html", pesan=pesan, hasil=hasil, kelompok=kombinasi_per_algoritma(),  # tampilkan halaman
-                           dipilih=request.form.get("kombinasi"))
+                           dipilih=dipilih)
 
 
 def _cari_citra(s, id_citra):  # cari citra menurut kode
