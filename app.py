@@ -503,6 +503,11 @@ def sign():  # fungsinya
                 s["citra"] = s["citra"][-MAKS_CITRA_PER_SESI:]  # sisakan 20 terakhir
                 s["riwayat"].append(hasil)  # catat untuk halaman kinerja
                 return redirect(url_for("sign"), code=303)
+    # Bila unggahan ditolak, kartu hasil citra sebelumnya tidak ditampilkan agar pesan penolakan
+    # tidak bersanding dengan tulisan "Successfully signed". Hasil itu tetap tersimpan di sesi
+    # dan tampil lagi saat halaman dibuka tanpa unggahan.
+    if pesan:  # ada pesan penolakan?
+        hasil = None  # sembunyikan kartu hasil sebelumnya
     return render_template("sign.html", pesan=pesan, hasil=hasil, kelompok=kombinasi_per_algoritma(),  # tampilkan halaman
                            dipilih=dipilih)
 
