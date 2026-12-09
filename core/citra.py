@@ -80,6 +80,11 @@ def buka_citra(sumber):  # sumber: path, bytes, atau objek citra
     else:  # kalau tidak, dianggap path
         data = Path(sumber).read_bytes()  # baca seluruh byte berkas
         nama = Path(sumber).name  # ambil nama berkasnya saja
+    # Ekstensi .jpg bisa dipalsukan (mis. PNG yang diganti namanya). Pillow tetap bisa membuka
+    # berkas seperti itu, tetapi hash dan paket hanya bekerja pada JPEG, jadi isi berkas diperiksa
+    # di sini: JPEG selalu diawali penanda SOI (FF D8).
+    if data[:2] != b"\xff\xd8":  # bukan diawali FF D8?
+        raise ValueError("Bukan berkas JPEG")  # tolak sebelum dibuka Pillow
     img = Image.open(io.BytesIO(data))  # buka gambar dari byte
     img.load()  # muat piksel sekarang juga
     img.berkas_jpeg = data  # simpan byte asli, dipakai untuk hash
