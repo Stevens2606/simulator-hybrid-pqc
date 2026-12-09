@@ -33,6 +33,7 @@ import base64  # mengubah byte menjadi teks agar bisa disimpan di JSON
 import hashlib  # sidik jari kunci
 import json  # membaca dan menulis berkas JSON
 import os  # menulis berkas secara atomik
+import shutil  # menyalin berkas rusak ke cadangan
 import sys  # menulis peringatan ke terminal
 import threading  # mencegah dua penulisan bersamaan
 import time  # waktu kunci dibuat
@@ -91,18 +92,46 @@ def _dari_catatan(c):  # satu catatan JSON -> kunci publik dengan bentuk yang sa
 
 
 # ---------------------------------------------------------------- baca dan tulis berkas
-def _baca_berkas():  # daftar catatan dari JSON; kosong bila berkas belum ada atau rusak
+class _BerkasRusak(Exception):  # berkas ada, tetapi isinya tidak dapat dibaca sebagai daftar kunci
+    pass
+
+
+def _baca_berkas_ketat():  # daftar catatan dari JSON; [] bila belum ada; _BerkasRusak bila rusak
     try:
         data = json.loads(BERKAS.read_text(encoding="utf-8"))
         return list(data.get("kunci", []))
     except FileNotFoundError:
         return []
-    except (ValueError, OSError, AttributeError) as e:
-        # Berkas rusak tidak boleh menghentikan simulator; citra lama akan dinyatakan
-        # "kunci publik tidak tersedia", sama seperti bila berkas belum ada.
-        print(f"[PERINGATAN] {BERKAS} tidak dapat dibaca ({type(e).__name__}); "
+    except (ValueError, OSError, AttributeError, TypeError) as e:
+        raise _BerkasRusak(type(e).__name__) from e
+
+
+def _baca_berkas():  # dipakai saat verifikasi: berkas rusak tidak boleh menghentikan simulator
+    try:
+        return _baca_berkas_ketat()
+    except _BerkasRusak as e:
+        # Citra lama akan dinyatakan "kunci publik tidak tersedia", sama seperti bila berkas belum ada.
+        print(f"[PERINGATAN] {BERKAS} tidak dapat dibaca ({e}); "
               f"dianggap belum ada kunci publik tersimpan.", file=sys.stderr)
         return []
+
+
+def _cadangkan_berkas_rusak():  # menyalin berkas rusak sebelum ditimpa, agar kunci lama tidak hilang
+    """Menyalin berkas JSON yang rusak ke kunci_publik.json.rusak-<tanggal>-<jam>.
+
+    Mengembalikan path cadangan, atau None bila penyalinan gagal. Nama memakai tanggal dan jam
+    agar cadangan yang lebih dulu tidak tertimpa bila berkas rusak lebih dari sekali.
+    """
+    cadangan = BERKAS.with_name(f"{BERKAS.name}.rusak-{time.strftime('%Y%m%d-%H%M%S')}")
+    n = 1
+    while cadangan.exists():  # dua kali rusak dalam detik yang sama
+        cadangan = BERKAS.with_name(f"{BERKAS.name}.rusak-{time.strftime('%Y%m%d-%H%M%S')}-{n}")
+        n += 1
+    try:
+        shutil.copy2(BERKAS, cadangan)
+    except OSError:
+        return None
+    return cadangan
 
 
 def _tulis_berkas(catatan):  # menulis secara atomik: tulis ke berkas sementara, lalu ganti
@@ -119,7 +148,19 @@ def simpan(kunci, sumber="sign"):
     kunci_publik = hybrid.kunci_publik_dari(kunci)  # buang kunci privat
     baru = _ke_catatan(kunci_publik, sumber)
     with _kunci_tulis:
-        catatan = _baca_berkas()
+        try:
+            catatan = _baca_berkas_ketat()
+        except _BerkasRusak as e:
+            # Sebelum berkas rusak ditimpa dengan berkas baru, isinya disalin dulu. Tanpa langkah ini
+            # semua kunci lama hilang dan citra yang pernah ditandatangani menjadi TIDAK VALID.
+            cadangan = _cadangkan_berkas_rusak()
+            if cadangan is None:  # gagal disalin: jangan timpa, kunci baru tidak dicatat
+                print(f"[PERINGATAN] {BERKAS} rusak ({e}) dan tidak dapat dicadangkan; "
+                      f"kunci publik baru tidak dicatat.", file=sys.stderr)
+                return baru["id"]
+            print(f"[PERINGATAN] {BERKAS} rusak ({e}); isinya disalin ke {cadangan.name}, "
+                  f"lalu dibuat berkas baru.", file=sys.stderr)
+            catatan = []
         if any(c.get("id") == baru["id"] for c in catatan):
             return baru["id"]
         catatan.append(baru)

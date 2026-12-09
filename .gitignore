@@ -17,3 +17,4 @@ hasil_*.csv
 # Kunci publik yang dicatat simulator (berbeda di tiap laptop, tidak diunggah)
 data/kunci_publik.json
 data/kunci_publik.json.tmp
+data/kunci_publik.json.rusak-*
